@@ -15,12 +15,10 @@ export const DEFAULT_BUDGET_USD = MAX_BUDGET_USD;
 /** Cheap text models, enough for short text tasks. `LLM_MODELS` in wrangler.toml overrides. */
 export const DEFAULT_MODELS = [
   "openai/gpt-4o-mini",
-  "openai/gpt-4.1-mini",
-  "openai/gpt-4.1-nano",
-  "google/gemini-2.5-flash-lite",
-  "meta-llama/llama-3.3-70b-instruct",
-  "mistralai/mistral-small-3.2-24b-instruct",
-  "qwen/qwen3-30b-a3b-instruct-2507",
+  "openai/gpt-6-luna",
+  "qwen/qwen3.8-flash",
+  "typesafe/jev-1.14",
+  "openai/gpt-6.1-terra",
 ];
 export const DEFAULT_MAX_TOKENS = 1024;
 /** A short call is a couple of kilobytes; this keeps one call's reservation under $0.70. */
@@ -28,7 +26,7 @@ export const MAX_BODY_BYTES = 64_000;
 
 /**
  * The price a reservation assumes for every token, in and out. It must stay above the dearest
- * model in LLM_MODELS (gpt-4.1-mini, $1.60/M out), or a reservation could be smaller than the bill.
+ * model in LLM_MODELS (check OpenRouter prices before adding one), or a reservation could be smaller than the bill.
  */
 export const CEILING_USD_PER_TOKEN = 10 / 1_000_000;
 /** Chat-template tokens a provider adds around each message. */
