@@ -102,9 +102,10 @@ afterEach(() => {
 
 interface HarnessOptions {
   functions?: ClientFunction[];
+  systemPrompt?: string;
 }
 
-async function harness({ functions }: HarnessOptions = {}) {
+async function harness({ functions, systemPrompt }: HarnessOptions = {}) {
   const bus = new EventBus();
   const events: PipelineEvent[] = [];
   bus.on((e) => events.push(e));
@@ -118,6 +119,7 @@ async function harness({ functions }: HarnessOptions = {}) {
     onTurn: (m) => turns.push(m),
     onEnded: (reason, message) => ended.push({ reason, message }),
     functions,
+    systemPrompt,
     audio: () => audio as unknown as DeepgramAudio,
   });
 
@@ -147,6 +149,13 @@ test("opens the agent socket with the grant as a bearer subprotocol, not the API
 
   expect(socket.url).toBe(DEEPGRAM_AGENT_URL);
   expect(socket.protocols).toEqual(["bearer", "jwt-1"]);
+});
+
+test("a systemPrompt in the deps replaces the default role in Settings", async () => {
+  const { socket } = await harness({ systemPrompt: "Talk to a child gently." });
+
+  const settings = socket.json().find((m) => m.type === "Settings");
+  expect(settings.agent.think.prompt).toBe("Talk to a child gently.");
 });
 
 test("sends Settings only after Welcome, and nothing before it", async () => {
