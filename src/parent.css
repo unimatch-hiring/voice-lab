@@ -1,0 +1,55 @@
+/* Parent route only; builds on admin.css and the variables in tokens.css. */
+
+.parent-body {
+  display: grid;
+  gap: 12px;
+}
+
+.parent-list {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.parent-list li {
+  display: grid;
+  grid-template-columns: 1fr auto auto auto;
+  gap: 12px;
+  align-items: center;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--edge);
+}
+
+.parent-list li:last-child {
+  border-bottom: none;
+}
+
+.parent-text {
+  font: 14px/1.4 var(--sans);
+  color: var(--rack-ink);
+}
+
+.parent-date {
+  font: 12px/1 var(--mono);
+  color: var(--ink-dim);
+  white-space: nowrap;
+}
+
+.parent-priority {
+  display: inline-flex;
+  gap: 8px;
+  align-items: center;
+  font: 13px/1 var(--mono);
+  color: var(--rack-ink);
+}
+
+.parent-note {
+  font: 12px/1 var(--mono);
+  color: var(--ink-dim);
+  white-space: nowrap;
+}
+
+.parent-unused .parent-text {
+  color: var(--ink-dim);
+}

@@ -1,0 +1,13 @@
+{
+  "name": "voice-lab-memory",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "start": "node src/index.ts",
+    "test": "node --test"
+  }
+}

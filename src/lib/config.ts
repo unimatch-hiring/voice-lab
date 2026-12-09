@@ -3,6 +3,8 @@ export interface AppConfig {
   vibeToken: string;
   /** No token: nothing can run. */
   offline: boolean;
+  /** The child-memory server (server/). Empty: nothing is remembered between sessions. */
+  memoryUrl: string;
 }
 
 /**
@@ -21,5 +23,7 @@ export function loadConfig(storedToken = ""): AppConfig {
   const workerUrl = import.meta.env.VITE_WORKER_URL ?? DEFAULT_WORKER_URL;
   const vibeToken = import.meta.env.VITE_VIBE_TOKEN ?? storedToken;
 
-  return { workerUrl, vibeToken, offline: !workerUrl || !vibeToken };
+  const memoryUrl = (import.meta.env.VITE_MEMORY_URL ?? "").replace(/\/+$/, "");
+
+  return { workerUrl, vibeToken, offline: !workerUrl || !vibeToken, memoryUrl };
 }

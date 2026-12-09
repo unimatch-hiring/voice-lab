@@ -17,6 +17,8 @@ export interface Transport {
   deepgramToken(): Promise<{ token: string }>;
   /** Which engine this key was set to in the admin page. */
   engine(): Promise<Engine>;
+  /** One completion through the Worker's OpenAI-compatible LLM proxy; returns the reply text. */
+  chat(messages: LlmMessage[], model: string): Promise<string>;
 }
 
 type FetchLike = typeof fetch;
@@ -43,7 +45,6 @@ export function createTransport(cfg: TransportConfig, fetchImpl: FetchLike = fet
     return r;
   };
 
-
   return {
     /** Session token for ElevenLabs Agents, minted by the Worker. */
     agentToken: async () => {
@@ -60,6 +61,13 @@ export function createTransport(cfg: TransportConfig, fetchImpl: FetchLike = fet
       const r = await post("/engine");
       const { engine } = (await r.json()) as { engine?: string };
       return engine === "deepgram" ? "deepgram" : "elevenlabs";
+    },
+
+    chat: async (messages, model) => {
+      const r = await post("/llm/v1/chat/completions", { model, messages });
+      const body = (await r.json()) as { choices?: { message?: { content?: unknown } }[] };
+      const content = body.choices?.[0]?.message?.content;
+      return typeof content === "string" ? content : "";
     },
   };
 }

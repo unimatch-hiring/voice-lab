@@ -42,3 +42,26 @@ test("reads the engine, falling back to ElevenLabs on anything it does not know"
   expect(await createTransport(config, answer("deepgram")).engine()).toBe("deepgram");
   expect(await createTransport(config, answer("whisper")).engine()).toBe("elevenlabs");
 });
+
+test("sends a chat completion through the Worker's LLM proxy and returns the reply text", async () => {
+  const fetchImpl = vi.fn().mockResolvedValue(
+    new Response(JSON.stringify({ choices: [{ message: { role: "assistant", content: "hi" } }] }), {
+      status: 200,
+    }),
+  );
+  const messages = [{ role: "user" as const, content: "hello" }];
+
+  const out = await createTransport(config, fetchImpl).chat(messages, "openai/gpt-4o-mini");
+
+  const [url, init] = fetchImpl.mock.calls[0];
+  expect(String(url)).toBe("https://worker.test/llm/v1/chat/completions");
+  expect(init.headers["x-vibe-token"]).toBe("vibe");
+  expect(JSON.parse(init.body)).toEqual({ model: "openai/gpt-4o-mini", messages });
+  expect(out).toBe("hi");
+});
+
+test("a refused chat completion rejects", async () => {
+  const fetchImpl = vi.fn().mockResolvedValue(new Response("budget", { status: 402 }));
+
+  await expect(createTransport(config, fetchImpl).chat([], "openai/gpt-4o-mini")).rejects.toThrow(/402/);
+});

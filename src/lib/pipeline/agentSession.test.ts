@@ -1,14 +1,16 @@
-import { afterEach, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { AgentSession } from "./agentSession";
 import { SYSTEM_PROMPT } from "../persona";
 import { EventBus } from "../events";
 import type { PipelineEvent, TurnMetrics } from "../types";
+import type { Memory } from "../memory";
 import { TurnModel } from "../../scene/turnModel";
 
 /** Captures the callbacks the SDK would have received, so they can be fired by hand. */
 const handlers: Record<string, (arg?: unknown) => void> = {};
 /** What the session asked the SDK for, so the handshake itself can be asserted on. */
 let startOptions: Record<string, unknown> = {};
+const sdk = vi.hoisted(() => ({ setVolume: vi.fn(), endSession: vi.fn(async () => {}) }));
 
 vi.mock("@elevenlabs/client", () => ({
   Conversation: {
@@ -18,7 +20,8 @@ vi.mock("@elevenlabs/client", () => ({
         if (typeof value === "function") handlers[key] = value as () => void;
       }
       return {
-        endSession: async () => {},
+        endSession: sdk.endSession,
+        setVolume: sdk.setVolume,
         getOutputVolume: () => 0,
         getOutputByteFrequencyData: () => new Uint8Array(1024),
       };
@@ -26,9 +29,17 @@ vi.mock("@elevenlabs/client", () => ({
   },
 }));
 
-afterEach(() => vi.restoreAllMocks());
+beforeEach(() => {
+  vi.spyOn(console, "info").mockImplementation(() => {});
+});
 
-async function harness() {
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.clearAllMocks();
+  vi.useRealTimers();
+});
+
+async function harness(memory?: Memory) {
   const bus = new EventBus();
   const events: PipelineEvent[] = [];
   bus.on((e) => events.push(e));
@@ -40,6 +51,7 @@ async function harness() {
     transport: { agentToken: async () => ({ token: "t", agentId: "a" }) } as never,
     onTurn: (m) => turns.push(m),
     onEnded: () => {},
+    memory,
   });
 
   await session.start();
@@ -136,4 +148,172 @@ test("end to end is the turn's wall-clock time, not the sum of overlapping stage
   at(2000, () => handlers.onModeChange?.({ mode: "listening" } as never));
 
   expect(turns[0].totalMs).toBe(2000);
+});
+
+const promptSent = () =>
+  (startOptions.overrides as { agent: { prompt: { prompt: string } } }).agent.prompt.prompt;
+
+function fakeMemory(texts: string[] = []) {
+  const facts = texts.map((text, i) => ({ id: i + 1, text, priority: 1, core: false }));
+  return {
+    load: vi.fn(async () => facts),
+    remember: vi.fn(async () => {}),
+  } satisfies Memory;
+}
+
+test("what is remembered about the child goes to the model with the role", async () => {
+  await harness(fakeMemory(["Has a cat named Biscuit"]));
+
+  expect(promptSent().startsWith(SYSTEM_PROMPT)).toBe(true);
+  expect(promptSent()).toContain("Has a cat named Biscuit");
+});
+
+test("the agent gets the top facts, but the end of the session still sees all of them", async () => {
+  const many = Array.from({ length: 12 }, (_, i) => `Fact ${i + 1}`);
+  const memory = fakeMemory(many);
+  const { session } = await harness(memory);
+
+  // Equal priority: the newest ten go in, so the two oldest stay out.
+  const listed = promptSent()
+    .split("\n")
+    .filter((line) => line.startsWith("- "));
+  expect(listed).toEqual(many.slice(2).reverse().map((f) => `- ${f}`));
+
+  handlers.onMessage?.({ message: "Forget fact one", source: "user" } as never);
+  await session.stop();
+  expect((memory.remember.mock.calls[0] as unknown[])[1]).toHaveLength(12);
+});
+
+test("with nothing remembered the role is sent exactly as written", async () => {
+  await harness(fakeMemory([]));
+  expect(promptSent()).toBe(SYSTEM_PROMPT);
+});
+
+// The ids are what lets the child's "forget that" name a saved fact for removal.
+test("stopping hands the conversation to memory once, with what was already known", async () => {
+  const memory = fakeMemory(["Is seven"]);
+  const { session } = await harness(memory);
+
+  handlers.onMessage?.({ message: "Hi, who are you?", source: "ai" } as never);
+  handlers.onMessage?.({ message: "I'm Mia", source: "user" } as never);
+  await session.stop();
+  expect(memory.remember, "stop alone is enough").toHaveBeenCalledTimes(1);
+  // The SDK reports its own disconnect for the stop as well.
+  handlers.onDisconnect?.({ reason: "user" } as never);
+
+  expect(memory.remember).toHaveBeenCalledTimes(1);
+  expect(memory.remember).toHaveBeenCalledWith(
+    [
+      { source: "ai", text: "Hi, who are you?" },
+      { source: "user", text: "I'm Mia" },
+    ],
+    [{ id: 1, text: "Is seven", priority: 1, core: false }],
+  );
+});
+
+test("the agent hanging up is remembered too", async () => {
+  const memory = fakeMemory();
+  await harness(memory);
+
+  handlers.onMessage?.({ message: "I like trains", source: "user" } as never);
+  handlers.onDisconnect?.({ reason: "agent" } as never);
+
+  expect(memory.remember).toHaveBeenCalledTimes(1);
+});
+
+test("a session where the child never spoke remembers nothing", async () => {
+  const memory = fakeMemory();
+  const { session } = await harness(memory);
+
+  handlers.onMessage?.({ message: "Hello there!", source: "ai" } as never);
+  await session.stop();
+  handlers.onDisconnect?.({ reason: "user" } as never);
+
+  expect(memory.remember).not.toHaveBeenCalled();
+});
+
+// Ending the session closes the socket, so without the wait the sentence is never transcribed.
+test("stopping mid-sentence waits for the sentence and remembers it", async () => {
+  const memory = fakeMemory();
+  const { session, events } = await harness(memory);
+
+  handlers.onAsrInitiationMetadata?.();
+  const stopping = session.stop();
+  await Promise.resolve();
+  expect(sdk.endSession, "the socket stays open for the sentence").not.toHaveBeenCalled();
+  expect(sdk.setVolume, "the agent's answer is not heard").toHaveBeenCalledWith({ volume: 0 });
+
+  const drawn = events.length;
+  handlers.onMessage?.({ message: "I have a dog", source: "user" } as never);
+  await stopping;
+
+  expect(events.length, "the scene closed when stop was pressed").toBe(drawn);
+  expect(sdk.endSession).toHaveBeenCalledTimes(1);
+  expect(memory.remember).toHaveBeenCalledWith([{ source: "user", text: "I have a dog" }], []);
+});
+
+test("a sentence that never arrives holds stop for two seconds at most", async () => {
+  vi.useFakeTimers();
+  const memory = fakeMemory();
+  const { session } = await harness(memory);
+
+  handlers.onMessage?.({ message: "I'm Mia", source: "user" } as never);
+  handlers.onVadScore?.({ vadScore: 0.9 } as never);
+  const stopping = session.stop();
+  await vi.advanceTimersByTimeAsync(1999);
+  expect(sdk.endSession).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(1);
+  await stopping;
+
+  expect(sdk.endSession).toHaveBeenCalledTimes(1);
+  expect(memory.remember).toHaveBeenCalledWith([{ source: "user", text: "I'm Mia" }], []);
+});
+
+test("a second stop while waiting for the sentence joins the first", async () => {
+  const memory = fakeMemory();
+  const { session } = await harness(memory);
+
+  handlers.onAsrInitiationMetadata?.();
+  const first = session.stop();
+  expect(session.isRunning, "so the button stops again instead of starting a new session").toBe(true);
+  const second = session.stop();
+  expect(memory.remember, "the sentence has not arrived yet").not.toHaveBeenCalled();
+
+  handlers.onMessage?.({ message: "I have a dog", source: "user" } as never);
+  await Promise.all([first, second]);
+
+  expect(session.isRunning).toBe(false);
+  expect(sdk.endSession).toHaveBeenCalledTimes(1);
+  expect(memory.remember).toHaveBeenCalledWith([{ source: "user", text: "I have a dog" }], []);
+});
+
+test("without memory nothing is logged about it", async () => {
+  const { session } = await harness();
+  handlers.onMessage?.({ message: "I'm Mia", source: "user" } as never);
+  await session.stop();
+  expect(console.info).not.toHaveBeenCalled();
+});
+
+test("stopping while the child is silent ends at once", async () => {
+  const { session } = await harness(fakeMemory());
+
+  handlers.onMessage?.({ message: "I'm Mia", source: "user" } as never);
+  await session.stop();
+
+  expect(sdk.endSession).toHaveBeenCalledTimes(1);
+  expect(sdk.setVolume).not.toHaveBeenCalled();
+});
+
+test("the next session starts its transcript over", async () => {
+  const memory = fakeMemory();
+  const { session } = await harness(memory);
+
+  handlers.onMessage?.({ message: "I'm Mia", source: "user" } as never);
+  await session.stop();
+  await session.start();
+  handlers.onMessage?.({ message: "I like trains", source: "user" } as never);
+  await session.stop();
+
+  expect(memory.remember).toHaveBeenCalledTimes(2);
+  expect(memory.remember).toHaveBeenLastCalledWith([{ source: "user", text: "I like trains" }], []);
 });
