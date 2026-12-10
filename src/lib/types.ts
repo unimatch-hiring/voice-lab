@@ -43,8 +43,11 @@ export type PipelineEvent =
   | { type: "audio-level"; rms: number; at: number }
   | { type: "turn-end"; at: number; metrics: TurnMetrics };
 
+export type FactCategory = "pets" | "hobbies" | "family" | "favorites" | "general";
+
 export interface ChildFact {
   id: string;
   text: string;
+  category?: FactCategory;
   createdAt: string;
 }

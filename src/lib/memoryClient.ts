@@ -6,6 +6,11 @@ export interface MemoryClientConfig {
   timeoutMs?: number;
 }
 
+export interface HealthStatus {
+  ok: boolean;
+  storage?: string;
+}
+
 export interface UtteranceResponse {
   status: "updated" | "deleted" | "ambiguous" | "noop" | "llm_unavailable";
   facts: ChildFact[];
@@ -15,6 +20,7 @@ export interface UtteranceResponse {
 }
 
 export interface MemoryClient {
+  checkHealth?(): Promise<HealthStatus>;
   listFacts(): Promise<ChildFact[]>;
   deleteFact(id: string): Promise<{ deletedIds: string[]; facts: ChildFact[] }>;
   deleteBatch(ids: string[]): Promise<{ deletedIds: string[]; facts: ChildFact[] }>;
@@ -41,11 +47,11 @@ const DEFAULT_TIMEOUT_MS = 12_000;
 export function createMemoryClient(
   cfg: MemoryClientConfig,
   fetchImpl: typeof fetch = fetch,
-): MemoryClient {
+): MemoryClient & { checkHealth(): Promise<HealthStatus> } {
   const baseUrl = cfg.memoryUrl.replace(/\/+$/, "");
   const timeoutMs = cfg.timeoutMs ?? DEFAULT_TIMEOUT_MS;
 
-  const request = async <T>(path: string, init: RequestInit = {}): Promise<T> => {
+  const doFetch = async (path: string, init: RequestInit = {}): Promise<Response> => {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
     try {
@@ -53,19 +59,41 @@ export function createMemoryClient(
         "content-type": "application/json",
         ...(cfg.vibeToken ? { "x-vibe-token": cfg.vibeToken } : {}),
       };
-      const response = await fetchImpl(`${baseUrl}${path}`, {
+      return await fetchImpl(`${baseUrl}${path}`, {
         ...init,
         signal: controller.signal,
         headers: { ...headers, ...(init.headers as Record<string, string> | undefined) },
       });
-      if (!response.ok) throw new MemoryClientError(path, response.status);
-      return (await response.json()) as T;
     } finally {
       clearTimeout(timer);
     }
   };
 
+  const request = async <T>(path: string, init: RequestInit = {}): Promise<T> => {
+    const response = await doFetch(path, init);
+    if (!response.ok) throw new MemoryClientError(path, response.status);
+    return (await response.json()) as T;
+  };
+
   return {
+    async checkHealth() {
+      const response = await doFetch("/api/health", { method: "GET" });
+      if (response.status === 503) {
+        const data = (await response.json().catch(() => null)) as
+          | { ok?: unknown; storage?: unknown }
+          | null;
+        return {
+          ok: false,
+          storage: typeof data?.storage === "string" ? data.storage : "sqlite",
+        };
+      }
+      if (!response.ok) throw new MemoryClientError("/api/health", response.status);
+      const data = (await response.json()) as { ok?: unknown; storage?: unknown };
+      return typeof data?.storage === "string"
+        ? { ok: Boolean(data.ok), storage: data.storage }
+        : { ok: Boolean(data?.ok) };
+    },
+
     async listFacts() {
       const data = await request<{ facts?: ChildFact[] }>("/api/facts", { method: "GET" });
       return Array.isArray(data.facts) ? data.facts : [];

@@ -17,7 +17,7 @@ npm run server  # http://127.0.0.1:8788 (persistent child memory backend)
 npm run dev     # http://localhost:5173
 ```
 
-The memory backend (`server/`) stores extracted facts on disk under `server/data/facts.json` (configurable via `MEMORY_DATA_DIR`, `PORT`, `HOST`, `WORKER_URL`, `VIBE_TOKEN`, and `ALLOWED_ORIGINS`). The frontend points to `http://127.0.0.1:8788` by default (`VITE_MEMORY_URL` overrides) and opens the unauthenticated parent management page at `?parent`.
+The memory backend (`server/`) stores extracted facts on disk in `server/data/facts.db` via Node's built-in `node:sqlite` (`WAL` mode + `PRAGMA secure_delete = ON`, built into Node 24/26 with zero extra dependencies) and performs an automatic one-time import from legacy `server/data/facts.json` (`facts.json.migrated`) if present (configurable via `MEMORY_DATA_DIR`, `PORT`, `HOST`, `WORKER_URL`, `VIBE_TOKEN`, and `ALLOWED_ORIGINS`). The frontend points to `http://127.0.0.1:8788` by default (`VITE_MEMORY_URL` overrides) and opens the unauthenticated parent management page at `?parent`.
 
 The conversation runs on [ElevenLabs
 Agents](https://elevenlabs.io/docs/agents-platform/overview), so it needs a deployed Worker
