@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { classifyFactCategory, createMemoryService, FACT_CATEGORIES } from "./memoryService.mjs";
 import { createFileFactStore, createSqliteFactStore } from "./store.mjs";
+import { createTextPolicy } from "./textPolicy.mjs";
 
 const { afterEach, describe, test } = process.env.VITEST
   ? await import("vitest")
@@ -500,5 +501,73 @@ describe("memoryService domain rules", () => {
     });
     assert.equal(staleConfirm.status, "noop");
     assert.equal(llmCalls, 1);
+  });
+
+  test("supports pluggable custom locale packs, multilingual LLM categories, and RU instrumental PII via TextPolicy", async () => {
+    const store = trackStore(createSqliteFactStore(makeTempDb()));
+
+    // 1. Custom German locale pack injected into createTextPolicy without touching memoryService.mjs.
+    const deLocale = {
+      code: "de",
+      fillerPatterns: [/^(?:hallo|ok)[.!?]*$/iu],
+      affirmativePatterns: [/^(?:ja|genau)[.!?]*$/iu],
+      negativePatterns: [/(?<![\p{L}\p{N}_])(?:nein|nicht)(?![\p{L}\p{N}_])/iu],
+      exactNegativePatterns: [/^(?:nein|nicht\s+löschen)[.!?]*$/iu],
+      categoryPatterns: [
+        ["pets", /(?<![\p{L}\p{N}_])hund(?![\p{L}\p{N}_])/iu],
+      ],
+      piiPatterns: [/(?<![\p{L}\p{N}_])\S*straße\b/iu],
+    };
+
+    const dePolicy = createTextPolicy({ locales: [deLocale] });
+    const deService = createMemoryService({
+      store,
+      textPolicy: dePolicy,
+      llm: {
+        async analyzeUtterance({ text }) {
+          if (text.includes("Straße")) {
+            return { ok: true, add: [{ text: "Wohnt in der Hauptstraße 12", category: "general" }], deleteIds: [], deleteAmbiguous: [] };
+          }
+          return {
+            ok: true,
+            add: [
+              "Hat einen Hund namens Bello",
+              { text: "Tiene un gato llamado Toby", category: "pets" },
+              { text: "Goes swimming", category: "not_a_real_cat" },
+            ],
+            deleteIds: [],
+            deleteAmbiguous: [],
+          };
+        },
+      },
+    });
+
+    const fillerRes = await deService.processUtterance({ text: "Hallo!" });
+    assert.equal(fillerRes.status, "noop");
+
+    const blockedPii = await deService.processUtterance({ text: "Ich wohne Haupt Straße 12" });
+    assert.equal(blockedPii.status, "noop");
+
+    const added = await deService.processUtterance({ text: "Ich habe einen Hund namens Bello" });
+    assert.equal(added.status, "updated");
+    assert.equal(added.addedFacts[0].category, "pets");
+    assert.equal(added.addedFacts[1].category, "pets");
+    assert.equal(added.addedFacts[2].category, "general");
+
+    // 2. Pluggable German affirmative/negative rules resolve pendingDeleteIds with zero LLM calls.
+    const dogId = added.addedFacts[0].id;
+    const cancelDe = await deService.processUtterance({ text: "nein", pendingDeleteIds: [dogId] });
+    assert.equal(cancelDe.status, "noop");
+    assert.equal((await store.list()).length, 3);
+
+    const confirmDe = await deService.processUtterance({ text: "ja", pendingDeleteIds: [dogId] });
+    assert.equal(confirmDe.status, "deleted");
+    assert.deepEqual(confirmDe.deletedIds, [dogId]);
+
+    // 3. Default RU/EN policy rejects 2-char instrumental PII suffixes ("улицей", "проспектом").
+    const defaultPolicy = createTextPolicy();
+    assert.equal(defaultPolicy.isSafeFact("Живет рядом с улицей Мира"), false);
+    assert.equal(defaultPolicy.isSafeFact("Гуляет рядом с проспектом Ленина"), false);
+    assert.equal(defaultPolicy.isSafeFact("Мама работает рядом с переулком Тихим"), false);
   });
 });

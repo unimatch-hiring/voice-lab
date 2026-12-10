@@ -17,9 +17,10 @@ src/Parent.tsx (?parent management UI)                       ─┴─▶ src/li
 server/index.mjs (:8788 HTTP + /api/health) ──▶ server/telemetry.mjs (TelemetrySink / ErrorReporter)
         │
         ▼
-server/memoryService.mjs (Domain: erasureEpoch + classifier + PII)
-        ├─▶ server/store.mjs (FactStore port -> node:sqlite WAL + secure_delete + 1-time facts.json import)
-        └─▶ server/llm.mjs   (LlmClient port -> Worker /llm/v1/chat/completions)
+server/memoryService.mjs (Domain orchestration: erasureEpoch + FactStore/LlmClient/TextPolicy DI)
+        ├─▶ server/textPolicy.mjs (TextPolicy port -> server/locales/{en,ru}.mjs + universal PII)
+        ├─▶ server/store.mjs      (FactStore port -> node:sqlite WAL + secure_delete + 1-time facts.json import)
+        └─▶ server/llm.mjs        (LlmClient port -> Worker /llm/v1/chat/completions)
 ```
 - **Scene Isolation (`src/scene/*`):** Existing `src/scene/*` visual instrument modules stay untouched and never import `src/lib/pipeline/*` or `server/*`, keeping zero React renders per `requestAnimationFrame`.
 - **SQLite Encapsulation (`FactStore` Port in `server/store.mjs`):**
@@ -43,9 +44,11 @@ server/memoryService.mjs (Domain: erasureEpoch + classifier + PII)
   - `processUtterance()` snapshots `store.erasureEpoch()` before `await llm.analyzeUtterance(...)`.
   - If `erasureEpoch` advances while the async LLM extraction call is in flight (due to concurrent parent erasure or another delete), stale post-LLM `add` results are discarded (`status: "noop"`) so erased facts are never resurrected, and stale `deleteIds` referencing already-erased rows are skipped (`status: "noop"` if no valid IDs remain).
 - **Order-of-Arrival & Live Context Sync:** ElevenLabs and Deepgram apply `SYSTEM_PROMPT` once at session start (`src/lib/persona.ts`). When a voice deletion removes facts during an active `VoiceSession`, `App.tsx` stops the active session and reconnects with the updated `systemPrompt` (`generationRef` + `startingRef` guards), and `?` / `/` refreshes on `pageshow` / `visibilitychange`.
-- **Deterministic Category Classification & Parent Control UX (`?parent`):**
-  - `server/memoryService.mjs` and `server/store.mjs` classify facts deterministically into five fixed categories (`"pets"`, `"hobbies"`, `"family"`, `"favorites"`, `"general"`), falling back to `"general"` for unrecognized or migrated rows with zero extra LLM calls or token spend.
-  - `src/Parent.tsx` (`?parent`, styled purely in `src/memory.css` via `src/scene/tokens.css` variables) provides:
+- **Multilingual Hybrid Classification & Pluggable `TextPolicy` (`server/textPolicy.mjs`, `server/locales/`):**
+  - `server/llm.mjs` requests a closed `category` enum (`"pets"`, `"hobbies"`, `"family"`, `"favorites"`, `"general"`) per extracted fact regardless of input language, while remaining backward-compatible with plain string responses.
+  - `server/memoryService.mjs` contains zero hardcoded natural-language dictionaries or regexes; all locale-specific fillers, confirm/cancel phrases, PII patterns, and category fallbacks live in declarative packs under `server/locales/` (`en.mjs`, `ru.mjs`) assembled by `createTextPolicy({ locales })` (`TextPolicy` port) and injected into `createMemoryService`.
+- **Parent Control UX (`?parent` in `src/Parent.tsx`):**
+  - Styled purely in `src/memory.css` via `src/scene/tokens.css` variables, providing:
     - **Live Storage Health Pill:** Polls/reads `GET /api/health` in the header to display live SQLite readiness (`online` / `degraded (503)` / `offline`).
     - **Category Filter Chips:** Filter chips (`All`, `Pets`, `Hobbies`, `Family`, `Favorites`, `General`) narrow the oldest-first fact list by category while keeping selection controls consistent.
     - **Category Badges & Localized Timestamps:** Every row shows its category pill badge and a localized short date/time inside `<time dateTime={fact.createdAt} title={fact.createdAt}>` (full ISO-8601 timestamp on hover).

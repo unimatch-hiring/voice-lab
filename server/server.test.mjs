@@ -189,6 +189,48 @@ describe("H2 loopback HTTP /api/health, SQLite persistence, and PII-free telemet
       assert.equal(data.status, "llm_unavailable");
       assert.deepEqual(data.facts, []);
     }
+
+    const slowWorkerUrl = await startStubWorker(
+      () => new Promise((resolve) => setTimeout(() => resolve({ status: 200, body: { choices: [] } }), 120)),
+    );
+    const slowLlm = createWorkerLlmClient({ workerUrl: slowWorkerUrl, timeoutMs: 25 });
+    const timedOut = await slowLlm.analyzeUtterance({
+      text: "Likes astronomy",
+      existingFacts: [],
+      vibeToken: "vibe_test_123",
+    });
+    assert.equal(timedOut.ok, false);
+    assert.equal(timedOut.reason, "timeout");
+  });
+
+  test("persists structured multilingual {text, category} objects from Worker LLM", async () => {
+    const { dbPath } = createTempDbPath();
+    const workerUrl = await startStubWorker(() => ({
+      status: 200,
+      body: {
+        choices: [
+          {
+            message: {
+              content: JSON.stringify({
+                add: [{ text: "Tiene una tortuga", category: "pets" }],
+                deleteIds: [],
+                deleteAmbiguous: [],
+              }),
+            },
+          },
+        ],
+      },
+    }));
+    const srv = await startMemoryHttpServer({ dbPath, workerUrl });
+    const res = await fetch(`${srv.url}/api/memory/utterance`, {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-vibe-token": "vibe_test_123" },
+      body: JSON.stringify({ text: "Tengo una tortuga" }),
+    });
+    assert.equal(res.status, 200);
+    const data = await res.json();
+    assert.equal(data.status, "updated");
+    assert.equal(data.addedFacts[0].category, "pets");
   });
 
   test("supports DELETE /api/facts/:id, DELETE /api/facts, 404/400/413 validation, and strict CORS", async () => {

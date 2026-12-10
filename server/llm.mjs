@@ -5,10 +5,10 @@ const MAX_COMPLETION_TOKENS = 300;
 
 const SYSTEM_INSTRUCTIONS = `You maintain a child's memory bullets for a friendly voice assistant.
 Given existing stored facts (each with id and text) and one new child utterance, return STRICT JSON ONLY:
-{"add": string[], "deleteIds": string[], "deleteAmbiguous": string[]}
+{"add": [{"text": string, "category": "pets"|"hobbies"|"family"|"favorites"|"general"}], "deleteIds": string[], "deleteAmbiguous": string[]}
 
 Rules:
-1. "add": extract concise third-person facts the child explicitly shared about themselves (e.g. "Name is Leo", "Has a dog named Max", "Likes drawing dinosaurs").
+1. "add": extract concise third-person facts the child explicitly shared about themselves (e.g. "Name is Leo", "Has a dog named Max", "Likes drawing dinosaurs") and assign each fact's "category" strictly from ["pets", "hobbies", "family", "favorites", "general"] regardless of input language.
    NEVER extract duplicates of existing facts.
    NEVER extract sensitive PII: home/street address, phone number, email, school name, or full surname.
 2. "deleteIds": ONLY when the child asks to forget/delete a specific fact and exactly one existing fact clearly matches, return its exact id.
@@ -30,7 +30,27 @@ function extractJsonObject(raw) {
   }
 }
 
-function stringList(value, limit = 10) {
+function factList(value, limit = 5) {
+  if (!Array.isArray(value)) return [];
+  const out = [];
+  for (const entry of value) {
+    if (out.length >= limit) break;
+    if (typeof entry === "string") {
+      const clean = entry.trim();
+      if (clean) out.push({ text: clean });
+      continue;
+    }
+    if (entry && typeof entry === "object" && typeof entry.text === "string") {
+      const clean = entry.text.trim();
+      if (!clean) continue;
+      const category = typeof entry.category === "string" ? entry.category.trim().toLowerCase() : undefined;
+      out.push(category ? { text: clean, category } : { text: clean });
+    }
+  }
+  return out;
+}
+
+function idList(value, limit = 10) {
   if (!Array.isArray(value)) return [];
   return value
     .filter((v) => typeof v === "string")
@@ -115,9 +135,9 @@ export function createWorkerLlmClient({
 
         return {
           ok: true,
-          add: stringList(parsed.add, 5),
-          deleteIds: stringList(parsed.deleteIds, 10),
-          deleteAmbiguous: stringList(parsed.deleteAmbiguous, 10),
+          add: factList(parsed.add, 5),
+          deleteIds: idList(parsed.deleteIds, 10),
+          deleteAmbiguous: idList(parsed.deleteAmbiguous, 10),
         };
       } catch (err) {
         return {
