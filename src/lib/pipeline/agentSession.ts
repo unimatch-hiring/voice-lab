@@ -251,6 +251,9 @@ export class AgentSession implements VoiceSession {
 
   askConfirmation(question: string): void {
     this.conversation?.sendContextualUpdate?.(`Ask the child warmly: "${question}"`);
+    this.conversation?.sendUserMessage?.(
+      `[Memory confirmation needed — ask the child warmly now: "${question}"]`,
+    );
   }
 
   async stop(): Promise<void> {

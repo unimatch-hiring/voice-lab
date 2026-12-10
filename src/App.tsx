@@ -146,6 +146,7 @@ export function App() {
       },
       onEnded: (reason, message) => {
         if (reconnectingRef.current) return;
+        queuedReconnectFactsRef.current = null;
         setTalking(false);
         // The agent can hang up on its own, in which case the transport button is never
         // pressed — without this the recording of that conversation is simply lost.
@@ -227,6 +228,7 @@ export function App() {
   }, [startWithFacts]);
 
   reconnectFactsRef.current = (nextFacts: ChildFact[]) => {
+    if (!startingRef.current && !sessionRef.current?.isRunning) return;
     queuedReconnectFactsRef.current = nextFacts;
     if (startingRef.current || !sessionRef.current?.isRunning) return;
     void (async () => {
@@ -250,12 +252,14 @@ export function App() {
     setError(null);
     const running = sessionRef.current;
     if (running?.isRunning) {
+      queuedReconnectFactsRef.current = null;
       await running.stop();
       setTalking(false);
       setEndedBy("user");
       if (recording) saveRecording();
       return;
     }
+    queuedReconnectFactsRef.current = null;
     startingRef.current = true;
     setStarting(true);
     try {
@@ -280,6 +284,7 @@ export function App() {
   useEffect(
     () => () => {
       generationRef.current += 1;
+      queuedReconnectFactsRef.current = null;
       void sessionRef.current?.stop();
       sessionRef.current = null;
     },

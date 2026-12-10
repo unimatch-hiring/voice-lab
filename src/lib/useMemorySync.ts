@@ -85,18 +85,27 @@ export function useMemorySync({
     setFacts(next);
   }, []);
 
-  const refresh = useCallback(async (): Promise<ChildFact[] | null> => {
-    try {
-      const list = await client.listFacts();
-      if (!mountedRef.current) return list;
-      setSyncedFacts(list);
-      setMemoryOffline(false);
-      return list;
-    } catch {
-      if (mountedRef.current) setMemoryOffline(true);
-      return null;
-    }
-  }, [client, setSyncedFacts]);
+  const refresh = useCallback(
+    async (opts?: { notifyIfRemoved?: boolean }): Promise<ChildFact[] | null> => {
+      try {
+        const prev = factsRef.current;
+        const list = await client.listFacts();
+        if (!mountedRef.current) return list;
+        const nextIds = new Set(list.map((f) => f.id));
+        const removedAny = prev.some((f) => !nextIds.has(f.id));
+        setSyncedFacts(list);
+        setMemoryOffline(false);
+        if (opts?.notifyIfRemoved && removedAny) {
+          onDeletedRef.current?.(list);
+        }
+        return list;
+      } catch {
+        if (mountedRef.current) setMemoryOffline(true);
+        return null;
+      }
+    },
+    [client, setSyncedFacts],
+  );
 
   useEffect(() => {
     if (!enabled) return;
@@ -119,10 +128,10 @@ export function useMemorySync({
   useEffect(() => {
     if (!enabled || typeof window === "undefined") return;
     const onPageShow = (e: PageTransitionEvent) => {
-      if (e.persisted) void refresh();
+      if (e.persisted) void refresh({ notifyIfRemoved: true });
     };
     const onVisibility = () => {
-      if (document.visibilityState === "visible") void refresh();
+      if (document.visibilityState === "visible") void refresh({ notifyIfRemoved: true });
     };
     window.addEventListener("pageshow", onPageShow);
     document.addEventListener("visibilitychange", onVisibility);

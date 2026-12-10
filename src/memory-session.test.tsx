@@ -370,4 +370,108 @@ describe("TG-2 / UC-1 / UC-3 / UC-5 Child voice memory & mid-session reconnect",
     expect(latest.deps.systemPrompt).toContain("Name is Leo");
     expect(latest.deps.systemPrompt).not.toContain("Max");
   });
+
+  test("late delete resolving after session stop does not hijack the next Start conversation", async () => {
+    const initialFacts = [
+      { id: "f-1", text: "Name is Leo", createdAt: "2026-12-10T10:00:00Z" },
+      { id: "f-2", text: "Has a dog named Max", createdAt: "2026-12-10T10:01:00Z" },
+    ];
+    let serverFacts = [...initialFacts];
+    let resolveUtterance!: (res: Response) => void;
+
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.endsWith("/engine")) {
+        return new Response(JSON.stringify({ engine: "elevenlabs" }), { status: 200 });
+      }
+      if (url.endsWith("/api/facts")) {
+        return new Response(JSON.stringify({ facts: serverFacts }), { status: 200 });
+      }
+      if (url.endsWith("/api/memory/utterance")) {
+        return new Promise<Response>((r) => {
+          resolveUtterance = r;
+        });
+      }
+      return new Response("{}", { status: 404 });
+    });
+
+    render(<App />);
+    const btn = await screen.findByRole("button", { name: /Start conversation/i });
+    await waitFor(() => expect(btn.hasAttribute("disabled")).toBe(false));
+
+    fireEvent.click(btn);
+    await waitFor(() => expect(sessions).toHaveLength(1));
+
+    // Trigger voice delete, then user immediately stops session before HTTP response returns.
+    act(() => {
+      sessions[0].deps.bus.emit({
+        type: "stt-result",
+        result: { text: "Forget Leo", words: [] },
+      });
+    });
+
+    const endBtn = await screen.findByRole("button", { name: /End conversation/i });
+    fireEvent.click(endBtn);
+    await waitFor(() => expect(sessions[0].stop).toHaveBeenCalledTimes(1));
+
+    // Stale utterance resolves while idle, then parent clears all facts before next Start.
+    await act(async () => {
+      resolveUtterance(
+        new Response(
+          JSON.stringify({
+            status: "deleted",
+            deletedIds: ["f-1"],
+            addedFacts: [],
+            ambiguousCandidates: [],
+            facts: [initialFacts[1]],
+          }),
+          { status: 200 },
+        ),
+      );
+    });
+    serverFacts = [];
+
+    const startAgain = await screen.findByRole("button", { name: /Start conversation/i });
+    fireEvent.click(startAgain);
+    await waitFor(() => expect(sessions).toHaveLength(2));
+    expect(sessions[1].deps.systemPrompt).not.toContain("Max");
+    expect(sessions[1].deps.systemPrompt).not.toContain("Leo");
+  });
+
+  test("reconnects active VoiceSession when ?parent deletes a fact in another tab (visibilitychange)", async () => {
+    const initialFacts = [
+      { id: "f-1", text: "Name is Leo", createdAt: "2026-12-10T10:00:00Z" },
+      { id: "f-2", text: "Has a dog named Max", createdAt: "2026-12-10T10:01:00Z" },
+    ];
+    let serverFacts = [...initialFacts];
+
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.endsWith("/engine")) {
+        return new Response(JSON.stringify({ engine: "elevenlabs" }), { status: 200 });
+      }
+      if (url.endsWith("/api/facts")) {
+        return new Response(JSON.stringify({ facts: serverFacts }), { status: 200 });
+      }
+      return new Response("{}", { status: 404 });
+    });
+
+    render(<App />);
+    const btn = await screen.findByRole("button", { name: /Start conversation/i });
+    await waitFor(() => expect(btn.hasAttribute("disabled")).toBe(false));
+    fireEvent.click(btn);
+    await waitFor(() => expect(sessions).toHaveLength(1));
+    expect(sessions[0].deps.systemPrompt).toContain("Max");
+
+    // Simulate parent erasing f-2 in another tab and switching back to the child tab.
+    serverFacts = [initialFacts[0]];
+    Object.defineProperty(document, "visibilityState", { value: "visible", configurable: true });
+    await act(async () => {
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+
+    await waitFor(() => expect(sessions).toHaveLength(2));
+    expect(sessions[1].deps.systemPrompt).toContain("Name is Leo");
+    expect(sessions[1].deps.systemPrompt).not.toContain("Max");
+  });
 });

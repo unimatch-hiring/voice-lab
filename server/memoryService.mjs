@@ -8,10 +8,10 @@ const SENSITIVE_PII_PATTERNS = [
   /(?:\+?\d[\d\s\-()]{6,}\d)/u,
   /(?<![\p{L}\p{N}_])\d{1,5}\s+(?:[\p{L}\p{N}.'-]+\s+){1,4}(?:street|st|avenue|ave|road|rd|lane|ln|boulevard|blvd|drive|dr|way|court|ct|place|pl|circle|cir|terrace|ter|parkway|pkwy)(?![\p{L}\p{N}_])/iu,
   /(?<![\p{L}\p{N}_])(?:apt|apartment|suite|ste|unit)\s*#?\s*\d+(?![\p{L}\p{N}_])/iu,
-  /(?<![\p{L}\p{N}_])(?:улица|ул\.?|проспект|пр\.?|переулок|пер\.?|дом\s*\d+|д\.?\s*\d+|кв\.?\s*\d+|квартира\s*\d+)(?![\p{L}\p{N}_])/iu,
-  /(?<![\p{L}\p{N}_])(?:elementary|middle|high)\s+school(?![\p{L}\p{N}_])|(?<![\p{L}\p{N}_])(?:school|школа|гимназия|лицей)\s*(?:#|no\.?|№)?\s*\d+(?![\p{L}\p{N}_])/iu,
+  /(?<![\p{L}\p{N}_])(?:улиц[ауеыой]?|ул\.?|проспект[ауе]?|пр\.?|переул(?:ок|к[ауе])|пер\.?|дом\s*\d+|д\.?\s*\d+|кв\.?\s*\d+|квартир[ауеыой]?\s*\d+)(?![\p{L}\p{N}_])/iu,
+  /(?<![\p{L}\p{N}_])(?:elementary|middle|high)\s+school(?![\p{L}\p{N}_])|(?<![\p{L}\p{N}_])(?:school|школ[ауеыой]?|гимнази[яюией]|лице[йяюем])\s*(?:#|no\.?|№)?\s*\d+(?![\p{L}\p{N}_])/iu,
   /(?<![\p{L}\p{N}_])(?:[\p{Lu}][\p{L}'.-]+\s+){1,3}(?:School|Academy|Gymnasium|Lyceum|Elementary|High|Middle|Школа|Гимназия|Лицей)(?![\p{L}\p{N}_])/u,
-  /(?<![\p{L}\p{N}_])(?:surname|last name|фамилия)(?![\p{L}\p{N}_])/iu,
+  /(?<![\p{L}\p{N}_])(?:surname|last name|фамили[яюией])(?![\p{L}\p{N}_])/iu,
   /(?<![\p{L}\p{N}_])(?:[Nn]ame\s+[Ii]s|[Ff]ull\s+[Nn]ame\s+[Ii]s|[Nn]amed|[Ii]\s+[Aa]m|[Cc]alled|[Зз]овут|[Ии]мя)\s+[\p{Lu}][\p{Ll}'-]+\s+[\p{Lu}][\p{Ll}'-]+(?![\p{L}\p{N}_])/u,
 ];
 

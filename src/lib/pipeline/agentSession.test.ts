@@ -10,6 +10,7 @@ const handlers: Record<string, (arg?: unknown) => void> = {};
 /** What the session asked the SDK for, so the handshake itself can be asserted on. */
 let startOptions: Record<string, unknown> = {};
 const sendContextualUpdate = vi.fn();
+const sendUserMessage = vi.fn();
 
 vi.mock("@elevenlabs/client", () => ({
   Conversation: {
@@ -23,6 +24,7 @@ vi.mock("@elevenlabs/client", () => ({
         getOutputVolume: () => 0,
         getOutputByteFrequencyData: () => new Uint8Array(1024),
         sendContextualUpdate,
+        sendUserMessage,
       };
     },
   },
@@ -142,6 +144,7 @@ test("end to end is the turn's wall-clock time, not the sum of overlapping stage
 
 test("forwards custom systemPrompt override and askConfirmation updates to the SDK", async () => {
   sendContextualUpdate.mockReset();
+  sendUserMessage.mockReset();
   const session = new AgentSession({
     bus: new EventBus(),
     transport: { agentToken: async () => ({ token: "t", agentId: "a" }) } as never,
@@ -157,5 +160,8 @@ test("forwards custom systemPrompt override and askConfirmation updates to the S
   session.askConfirmation('Did you want me to forget "Likes robots"?');
   expect(sendContextualUpdate).toHaveBeenCalledWith(
     'Ask the child warmly: "Did you want me to forget "Likes robots"?"',
+  );
+  expect(sendUserMessage).toHaveBeenCalledWith(
+    '[Memory confirmation needed — ask the child warmly now: "Did you want me to forget "Likes robots"?"]',
   );
 });
