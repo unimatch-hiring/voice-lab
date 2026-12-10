@@ -44,12 +44,18 @@ describe("memoryService domain rules", () => {
             add: [
               "Name is Leo",
               "Name is Leo Petrov",
+              "Живет на улица Ленина, дом 5, кв. 12",
+              "Ходит в школа № 15",
+              "Фамилия Петров",
+              "Зовут Лео Петров",
+              "Name is Лев Петров",
               "Lives at 123 North Maple Street",
               "Lives at 42 Oak Way",
               "Phone number +1 555-123-4567",
               "Goes to Oakwood School",
               "Attends St. Mary's Academy",
               "Likes school",
+              "Любит рисовать динозавров",
               "Loves drawing dinosaurs",
             ],
             deleteIds: [],
@@ -64,10 +70,11 @@ describe("memoryService domain rules", () => {
     expect(res.addedFacts.map((f) => f.text)).toEqual([
       "Name is Leo",
       "Likes school",
+      "Любит рисовать динозавров",
       "Loves drawing dinosaurs",
     ]);
     const onDisk = JSON.parse(readFileSync(file, "utf8"));
-    expect(onDisk.facts).toHaveLength(3);
+    expect(onDisk.facts).toHaveLength(4);
   });
 
   test("exact single voice delete erases physically; ambiguous multi-match waits for confirmation", async () => {
@@ -146,21 +153,33 @@ describe("memoryService domain rules", () => {
       },
     });
 
-    // Casual sentence containing "okay" must not wipe ambiguous candidates.
-    const casual = await service.processUtterance({
-      text: "Okay, tell me a story about space",
-      pendingDeleteIds: [robots.id, dinos.id],
-    });
-    expect(casual.status).toBe("noop");
-    expect(await store.list()).toHaveLength(2);
-    expect(llmCalls).toHaveLength(1);
+    // Casual sentences or bare fillers ("ok", "okay", "sure", "Okay, tell me...") must not wipe ambiguous candidates.
+    for (const phrase of ["ok", "okay", "sure", "Okay, tell me a story about space"]) {
+      const casual = await service.processUtterance({
+        text: phrase,
+        pendingDeleteIds: [robots.id, dinos.id],
+      });
+      expect(casual.status).toBe("noop");
+      expect(await store.list()).toHaveLength(2);
+    }
+
+    // Russian negations must cancel pending deletion without calling LLM.
+    for (const cancelPhrase of ["нет", "не удаляй"]) {
+      const cancelled = await service.processUtterance({
+        text: cancelPhrase,
+        pendingDeleteIds: [robots.id, dinos.id],
+      });
+      expect(cancelled.status).toBe("noop");
+      expect(await store.list()).toHaveLength(2);
+    }
+    expect(llmCalls).toHaveLength(2);
 
     // Partial disambiguation "Delete the dinosaurs one, not the robots one" forwards pendingDeleteIds to LLM.
     const partial = await service.processUtterance({
       text: "Delete the dinosaurs one, not the robots one",
       pendingDeleteIds: [robots.id, dinos.id],
     });
-    expect(llmCalls[1].pendingDeleteIds).toEqual([robots.id, dinos.id]);
+    expect(llmCalls[2].pendingDeleteIds).toEqual([robots.id, dinos.id]);
     expect(partial.status).toBe("deleted");
     expect(partial.deletedIds).toEqual([dinos.id]);
     expect((await store.list()).map((f) => f.id)).toEqual([robots.id]);

@@ -1,18 +1,18 @@
-const FILLER_RE = /^(?:hi|hello|hey|ok|okay|um|uh|yes|yeah|yep|no|nope|bye|thanks|привет|пока|да|нет|ага|угу|ок|ладно|спасибо)[.!?]*$/i;
-const AFFIRMATIVE_RE = /^(?:yes|yeah|yep|yup|sure|confirm|ok|okay|both|all|all of them|do it|go ahead|erase them|delete them|delete both|delete all|erase all|yes,?\s*(?:please|delete(?:\s+(?:it|them|all|both))?|erase(?:\s+(?:it|them|all|both))?)|да|давай|удали(?:\s+(?:их|оба|все))?|удаляй|подтверждаю|оба|все|да,?\s*(?:удали|удаляй|все|оба))[.!?]*$/i;
-const NEGATIVE_RE = /\b(?:no|nope|nah|cancel|keep|stop|never\s*mind|don't|do\s+not|not|neither|нет|не\s+надо|отмена|оставь|не\s+удаляй|ничего)\b/i;
-const EXACT_NEGATIVE_RE = /^(?:no|nope|nah|cancel|never\s*mind|don't|stop|keep(?:\s+(?:them|all|both))?|no,?\s*(?:thanks|keep(?:\s+(?:them|all|both))?)|нет|не\s+надо|отмена|оставь(?:\s+(?:их|оба|все))?|не\s+удаляй|ничего)[.!?]*$/i;
+const FILLER_RE = /^(?:hi|hello|hey|ok|okay|um|uh|yes|yeah|yep|no|nope|bye|thanks|привет|пока|да|нет|ага|угу|ок|ладно|спасибо)[.!?]*$/iu;
+const AFFIRMATIVE_RE = /^(?:yes|yeah|yep|yup|confirm|both|all|all of them|do it|go ahead|erase them|delete them|delete both|delete all|erase all|yes,?\s*(?:please|delete(?:\s+(?:it|them|all|both))?|erase(?:\s+(?:it|them|all|both))?)|да|подтверждаю|удали(?:\s+(?:их|оба|все))?|удаляй|оба|все|да,?\s*(?:удали|удаляй|все|оба|подтверждаю))[.!?]*$/iu;
+const NEGATIVE_RE = /(?<![\p{L}\p{N}_])(?:no|nope|nah|cancel|keep|stop|never\s*mind|don't|do\s+not|not|neither|нет|не\s+надо|отмена|оставь|не\s+удаляй|ничего)(?![\p{L}\p{N}_])/iu;
+const EXACT_NEGATIVE_RE = /^(?:no|nope|nah|cancel|never\s*mind|don't|stop|keep(?:\s+(?:them|all|both))?|no,?\s*(?:thanks|keep(?:\s+(?:them|all|both))?)|нет|не\s+надо|отмена|оставь(?:\s+(?:их|оба|все))?|не\s+удаляй|ничего)[.!?]*$/iu;
 
 const SENSITIVE_PII_PATTERNS = [
-  /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/i,
-  /(?:\+?\d[\d\s\-()]{6,}\d)/,
-  /\b\d{1,5}\s+(?:[A-Za-zА-Яа-яЁё0-9.'-]+\s+){1,4}(?:street|st|avenue|ave|road|rd|lane|ln|boulevard|blvd|drive|dr|way|court|ct|place|pl|circle|cir|terrace|ter|parkway|pkwy)\b/i,
-  /\b(?:apt|apartment|suite|ste|unit)\s*#?\s*\d+\b/i,
-  /\b(?:улица|ул\.|проспект|пр\.|переулок|пер\.|дом\s*\d+|кв\.?\s*\d+|квартира\s*\d+)\b/i,
-  /\b(?:elementary|middle|high)\s+school\b|\b(?:school|школа)\s*(?:#|no\.?|№)?\s*\d+\b/i,
-  /\b(?:[A-Z][A-Za-z'.-]{1,}\s+){1,3}(?:School|Academy|Gymnasium|Lyceum|Elementary|High|Middle)\b/,
-  /\b(?:surname|last name|фамилия)\b/i,
-  /\b(?:[Nn]ame\s+[Ii]s|[Ff]ull\s+[Nn]ame\s+[Ii]s|[Nn]amed|[Ii]\s+[Aa]m|[Cc]alled|[Зз]овут)\s+[A-ZА-ЯЁ][a-zа-яё'-]+\s+[A-ZА-ЯЁ][a-zа-яё'-]+\b/,
+  /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/iu,
+  /(?:\+?\d[\d\s\-()]{6,}\d)/u,
+  /(?<![\p{L}\p{N}_])\d{1,5}\s+(?:[\p{L}\p{N}.'-]+\s+){1,4}(?:street|st|avenue|ave|road|rd|lane|ln|boulevard|blvd|drive|dr|way|court|ct|place|pl|circle|cir|terrace|ter|parkway|pkwy)(?![\p{L}\p{N}_])/iu,
+  /(?<![\p{L}\p{N}_])(?:apt|apartment|suite|ste|unit)\s*#?\s*\d+(?![\p{L}\p{N}_])/iu,
+  /(?<![\p{L}\p{N}_])(?:улица|ул\.?|проспект|пр\.?|переулок|пер\.?|дом\s*\d+|д\.?\s*\d+|кв\.?\s*\d+|квартира\s*\d+)(?![\p{L}\p{N}_])/iu,
+  /(?<![\p{L}\p{N}_])(?:elementary|middle|high)\s+school(?![\p{L}\p{N}_])|(?<![\p{L}\p{N}_])(?:school|школа|гимназия|лицей)\s*(?:#|no\.?|№)?\s*\d+(?![\p{L}\p{N}_])/iu,
+  /(?<![\p{L}\p{N}_])(?:[\p{Lu}][\p{L}'.-]+\s+){1,3}(?:School|Academy|Gymnasium|Lyceum|Elementary|High|Middle|Школа|Гимназия|Лицей)(?![\p{L}\p{N}_])/u,
+  /(?<![\p{L}\p{N}_])(?:surname|last name|фамилия)(?![\p{L}\p{N}_])/iu,
+  /(?<![\p{L}\p{N}_])(?:[Nn]ame\s+[Ii]s|[Ff]ull\s+[Nn]ame\s+[Ii]s|[Nn]amed|[Ii]\s+[Aa]m|[Cc]alled|[Зз]овут|[Ии]мя)\s+[\p{Lu}][\p{Ll}'-]+\s+[\p{Lu}][\p{Ll}'-]+(?![\p{L}\p{N}_])/u,
 ];
 
 function isSafeChildFact(text) {

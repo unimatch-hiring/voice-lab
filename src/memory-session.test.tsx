@@ -13,10 +13,11 @@ interface MockSession {
   isRunning: boolean;
   start: ReturnType<typeof vi.fn>;
   stop: ReturnType<typeof vi.fn>;
-  notifyContext: ReturnType<typeof vi.fn>;
+  askConfirmation: ReturnType<typeof vi.fn>;
 }
 
 const sessions: MockSession[] = [];
+let nextStartGate: (() => Promise<void>) | null = null;
 
 vi.mock("./lib/pipeline/createSession", () => ({
   createSession: (_engine: string, deps: SessionDeps) => {
@@ -24,13 +25,18 @@ vi.mock("./lib/pipeline/createSession", () => ({
       deps,
       isRunning: false,
       start: vi.fn(async () => {
+        if (nextStartGate) {
+          const gate = nextStartGate;
+          nextStartGate = null;
+          await gate();
+        }
         sess.isRunning = true;
       }),
       stop: vi.fn(async () => {
         sess.isRunning = false;
         deps.onEnded("user");
       }),
-      notifyContext: vi.fn(),
+      askConfirmation: vi.fn(),
     };
     sessions.push(sess);
     return {
@@ -38,7 +44,7 @@ vi.mock("./lib/pipeline/createSession", () => ({
         return sess.isRunning;
       },
       mouthSpectrum: () => null,
-      notifyContext: sess.notifyContext,
+      askConfirmation: sess.askConfirmation,
       start: sess.start,
       stop: sess.stop,
     };
@@ -47,6 +53,7 @@ vi.mock("./lib/pipeline/createSession", () => ({
 
 beforeEach(() => {
   sessions.length = 0;
+  nextStartGate = null;
 });
 
 afterEach(() => {
@@ -222,8 +229,8 @@ describe("TG-2 / UC-1 / UC-3 / UC-5 Child voice memory & mid-session reconnect",
       });
     });
 
-    await waitFor(() => expect(sessions[0].notifyContext).toHaveBeenCalledTimes(1));
-    expect(sessions[0].notifyContext.mock.calls[0][0]).toContain("Likes drawing robots");
+    await waitFor(() => expect(sessions[0].askConfirmation).toHaveBeenCalledTimes(1));
+    expect(sessions[0].askConfirmation.mock.calls[0][0]).toContain("Likes drawing robots");
     expect(sessions).toHaveLength(1);
 
     await act(async () => {
@@ -305,5 +312,62 @@ describe("TG-2 / UC-1 / UC-3 / UC-5 Child voice memory & mid-session reconnect",
     expect(last.deps.systemPrompt).toContain("Name is Leo");
     expect(last.deps.systemPrompt).not.toContain("Max");
     expect(last.deps.systemPrompt).not.toContain("dinosaurs");
+  });
+
+  test("drains queued voice-delete reconnect when deletion finishes while toggleConversation is starting", async () => {
+    const initialFacts = [
+      { id: "f-1", text: "Name is Leo", createdAt: "2026-12-10T10:00:00Z" },
+      { id: "f-2", text: "Has a dog named Max", createdAt: "2026-12-10T10:01:00Z" },
+    ];
+
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.endsWith("/engine")) {
+        return new Response(JSON.stringify({ engine: "elevenlabs" }), { status: 200 });
+      }
+      if (url.endsWith("/api/facts")) {
+        return new Response(JSON.stringify({ facts: initialFacts }), { status: 200 });
+      }
+      if (url.endsWith("/api/memory/utterance")) {
+        return new Response(
+          JSON.stringify({
+            status: "deleted",
+            deletedIds: ["f-2"],
+            addedFacts: [],
+            ambiguousCandidates: [],
+            facts: [initialFacts[0]],
+          }),
+          { status: 200 },
+        );
+      }
+      return new Response("{}", { status: 404 });
+    });
+
+    let resolveStart!: () => void;
+    nextStartGate = () => new Promise<void>((r) => (resolveStart = r));
+
+    render(<App />);
+    const startBtn = await screen.findByRole("button", { name: /Start conversation/i });
+    await waitFor(() => expect(startBtn.hasAttribute("disabled")).toBe(false));
+
+    fireEvent.click(startBtn);
+    await waitFor(() => expect(sessions).toHaveLength(1));
+
+    // Voice delete finishes while start() is still awaiting resolution -> must NOT be dropped.
+    await act(async () => {
+      sessions[0].deps.bus.emit({
+        type: "stt-result",
+        result: { text: "Forget Max", words: [] },
+      });
+    });
+
+    await act(async () => {
+      resolveStart();
+    });
+
+    await waitFor(() => expect(sessions.length).toBeGreaterThanOrEqual(2));
+    const latest = sessions[sessions.length - 1];
+    expect(latest.deps.systemPrompt).toContain("Name is Leo");
+    expect(latest.deps.systemPrompt).not.toContain("Max");
   });
 });

@@ -32,17 +32,21 @@ function resolveCorsHeaders(req, allowedOrigins) {
 function readJsonBody(req) {
   return new Promise((resolve, reject) => {
     let size = 0;
+    let tooLarge = false;
     const chunks = [];
     req.on("data", (chunk) => {
       size += chunk.length;
       if (size > MAX_BODY_BYTES) {
-        reject(Object.assign(new Error("payload too large"), { statusCode: 413 }));
-        req.destroy();
+        if (!tooLarge) {
+          tooLarge = true;
+          reject(Object.assign(new Error("payload too large"), { statusCode: 413 }));
+        }
         return;
       }
       chunks.push(chunk);
     });
     req.on("end", () => {
+      if (tooLarge) return;
       const raw = Buffer.concat(chunks).toString("utf8").trim();
       if (!raw) {
         resolve({});
@@ -59,7 +63,9 @@ function readJsonBody(req) {
         reject(Object.assign(new Error("invalid JSON body"), { statusCode: 400 }));
       }
     });
-    req.on("error", reject);
+    req.on("error", (err) => {
+      if (!tooLarge) reject(err);
+    });
   });
 }
 
@@ -178,9 +184,11 @@ export function createMemoryServer({
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
-  const port = Number(process.env.PORT ?? DEFAULT_PORT);
-  const host = process.env.HOST ?? DEFAULT_HOST;
-  const dataDir = path.resolve(process.env.MEMORY_DATA_DIR ?? path.join(process.cwd(), "server", "data"));
+  const portRaw = process.env.PORT?.trim();
+  const parsedPort = portRaw ? Number(portRaw) : DEFAULT_PORT;
+  const port = Number.isFinite(parsedPort) && parsedPort >= 0 ? parsedPort : DEFAULT_PORT;
+  const host = process.env.HOST?.trim() || DEFAULT_HOST;
+  const dataDir = path.resolve(process.env.MEMORY_DATA_DIR || path.join(process.cwd(), "server", "data"));
   const store = createFileFactStore(path.join(dataDir, "facts.json"));
   const llm = createWorkerLlmClient({
     workerUrl: process.env.WORKER_URL || process.env.VITE_WORKER_URL || undefined,
@@ -192,6 +200,8 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
     allowedOrigins: parseAllowedOrigins(process.env.ALLOWED_ORIGINS),
   });
   server.listen(port, host, () => {
-    console.log(JSON.stringify({ event: "memory_server_listening", host, port }));
+    const addr = server.address();
+    const listeningPort = typeof addr === "object" && addr ? addr.port : port;
+    console.log(JSON.stringify({ event: "memory_server_listening", host, port: listeningPort }));
   });
 }

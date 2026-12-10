@@ -28,6 +28,7 @@
 }
 
 .memory-toast {
+  margin: 0;
   padding: 9px 14px;
   border-radius: var(--radius);
   border: 1px solid var(--ok);

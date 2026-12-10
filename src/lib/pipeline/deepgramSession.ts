@@ -125,8 +125,8 @@ export class DeepgramSession implements VoiceSession {
     });
   }
 
-  notifyContext(text: string): void {
-    if (this.running) void this.injectAgentMessage(text, "queue").catch(() => undefined);
+  askConfirmation(question: string): void {
+    if (this.running) void this.injectAgentMessage(question, "queue").catch(() => undefined);
   }
 
   async stop(): Promise<void> {

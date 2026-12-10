@@ -249,8 +249,8 @@ export class AgentSession implements VoiceSession {
     this.vadOpen = false;
   }
 
-  notifyContext(text: string): void {
-    this.conversation?.sendContextualUpdate?.(text);
+  askConfirmation(question: string): void {
+    this.conversation?.sendContextualUpdate?.(`Ask the child warmly: "${question}"`);
   }
 
   async stop(): Promise<void> {

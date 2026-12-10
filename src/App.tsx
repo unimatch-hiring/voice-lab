@@ -130,8 +130,8 @@ export function App() {
     onFactsDeleted: (nextFacts) => reconnectFactsRef.current?.(nextFacts),
     onAmbiguousDelete: (candidates) => {
       const items = candidates.map((c) => `"${c.text}"`).join(" or ");
-      sessionRef.current?.notifyContext?.(
-        `The child asked to forget something matching ${items}. Ask warmly which listed fact to erase permanently, or ask them to say yes to erase those listed.`,
+      sessionRef.current?.askConfirmation?.(
+        `Did you want me to forget ${items}? Say yes to erase them, or tell me which one.`,
       );
     },
   });
@@ -208,33 +208,32 @@ export function App() {
     [sessionDeps, transport],
   );
 
-  reconnectFactsRef.current = (nextFacts: ChildFact[]) => {
-    if (startingRef.current) {
-      queuedReconnectFactsRef.current = nextFacts;
-      return;
+  const drainQueuedReconnects = useCallback(async () => {
+    while (queuedReconnectFactsRef.current && mountedRef.current) {
+      const factsToApply = queuedReconnectFactsRef.current;
+      queuedReconnectFactsRef.current = null;
+      const cur = sessionRef.current;
+      if (!cur?.isRunning) break;
+      generationRef.current += 1;
+      reconnectingRef.current = true;
+      try {
+        await cur.stop();
+      } finally {
+        reconnectingRef.current = false;
+      }
+      if (!mountedRef.current) break;
+      await startWithFacts(factsToApply);
     }
-    const active = sessionRef.current;
-    if (!active?.isRunning) return;
+  }, [startWithFacts]);
+
+  reconnectFactsRef.current = (nextFacts: ChildFact[]) => {
+    queuedReconnectFactsRef.current = nextFacts;
+    if (startingRef.current || !sessionRef.current?.isRunning) return;
     void (async () => {
       startingRef.current = true;
       setStarting(true);
-      queuedReconnectFactsRef.current = nextFacts;
       try {
-        while (queuedReconnectFactsRef.current && mountedRef.current) {
-          const factsToApply = queuedReconnectFactsRef.current;
-          queuedReconnectFactsRef.current = null;
-          const cur = sessionRef.current;
-          if (!cur?.isRunning) break;
-          generationRef.current += 1;
-          reconnectingRef.current = true;
-          try {
-            await cur.stop();
-          } finally {
-            reconnectingRef.current = false;
-          }
-          if (!mountedRef.current) break;
-          await startWithFacts(factsToApply);
-        }
+        await drainQueuedReconnects();
       } catch (e) {
         setError(startFailureMessage(e, engineRef.current));
         setTalking(false);
@@ -268,6 +267,7 @@ export function App() {
       const freshFacts = await memory.refresh();
       if (!mountedRef.current) return;
       await startWithFacts(freshFacts ?? memory.factsRef.current);
+      await drainQueuedReconnects();
     } catch (e) {
       setError(startFailureMessage(e, engineRef.current));
       setTalking(false);

@@ -165,5 +165,14 @@ describe("H1 loopback Worker LLM stub & real server/ HTTP contract", () => {
     });
     expect(preflight.status).toBe(204);
     expect(preflight.headers.get("access-control-allow-origin")).toBe("http://localhost:5173");
+
+    // Oversized body (>32 KB) returns a proper HTTP 413 JSON response without dropping the socket.
+    const oversized = await fetch(`${srv.url}/api/memory/utterance`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ text: "x".repeat(40_000) }),
+    });
+    expect(oversized.status).toBe(413);
+    expect((await oversized.json()).error).toMatch(/too large/i);
   });
 });

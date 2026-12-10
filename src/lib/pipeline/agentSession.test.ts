@@ -140,7 +140,7 @@ test("end to end is the turn's wall-clock time, not the sum of overlapping stage
   expect(turns[0].totalMs).toBe(2000);
 });
 
-test("forwards custom systemPrompt override and notifyContext updates to the SDK", async () => {
+test("forwards custom systemPrompt override and askConfirmation updates to the SDK", async () => {
   sendContextualUpdate.mockReset();
   const session = new AgentSession({
     bus: new EventBus(),
@@ -154,6 +154,8 @@ test("forwards custom systemPrompt override and notifyContext updates to the SDK
   expect((startOptions as { overrides: { agent: { prompt: { prompt: string } } } }).overrides.agent.prompt.prompt).toBe(
     "Custom prompt with Name is Leo",
   );
-  session.notifyContext("Clarify delete");
-  expect(sendContextualUpdate).toHaveBeenCalledWith("Clarify delete");
+  session.askConfirmation('Did you want me to forget "Likes robots"?');
+  expect(sendContextualUpdate).toHaveBeenCalledWith(
+    'Ask the child warmly: "Did you want me to forget "Likes robots"?"',
+  );
 });

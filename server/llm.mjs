@@ -37,7 +37,7 @@ function stringList(value, limit = 10) {
 
 /**
  * @typedef {Object} LlmClient
- * @property {(input: {text: string, existingFacts: Array<object>, vibeToken?: string}) => Promise<object>} analyzeUtterance
+ * @property {(input: {text: string, existingFacts: Array<object>, pendingDeleteIds?: string[], vibeToken?: string}) => Promise<object>} analyzeUtterance
  *
  * Calls the existing Worker /llm/v1/chat/completions OpenRouter proxy without modifying worker/.
  * Fails open on network, auth, or malformed JSON errors without logging secrets or child facts.

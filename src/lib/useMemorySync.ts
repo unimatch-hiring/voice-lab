@@ -20,6 +20,7 @@ export interface UseMemorySyncOptions {
 
 const INFO_TOAST_MS = 5_000;
 const CONFIRM_TOAST_MS = 15_000;
+const PENDING_DELETE_TTL_MS = 60_000;
 
 export function useMemorySync({
   bus,
@@ -39,6 +40,7 @@ export function useMemorySync({
   const [memoryOffline, setMemoryOffline] = useState(false);
   const [toast, setToast] = useState<MemoryToast | null>(null);
   const pendingDeleteRef = useRef<string[]>([]);
+  const pendingTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const queueRef = useRef<Promise<void>>(Promise.resolve());
   const mountedRef = useRef(true);
   const onDeletedRef = useRef(onFactsDeleted);
@@ -46,12 +48,37 @@ export function useMemorySync({
   const onAmbiguousRef = useRef(onAmbiguousDelete);
   onAmbiguousRef.current = onAmbiguousDelete;
 
+  const clearPendingTimer = useCallback(() => {
+    if (pendingTimerRef.current !== null) {
+      clearTimeout(pendingTimerRef.current);
+      pendingTimerRef.current = null;
+    }
+  }, []);
+
+  const clearPendingDelete = useCallback(() => {
+    clearPendingTimer();
+    pendingDeleteRef.current = [];
+  }, [clearPendingTimer]);
+
+  const armPendingDelete = useCallback(
+    (ids: string[]) => {
+      clearPendingTimer();
+      pendingDeleteRef.current = ids;
+      pendingTimerRef.current = setTimeout(() => {
+        pendingDeleteRef.current = [];
+        pendingTimerRef.current = null;
+      }, PENDING_DELETE_TTL_MS);
+    },
+    [clearPendingTimer],
+  );
+
   useEffect(() => {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
+      clearPendingTimer();
     };
-  }, []);
+  }, [clearPendingTimer]);
 
   const setSyncedFacts = useCallback((next: ChildFact[]) => {
     factsRef.current = next;
@@ -108,10 +135,7 @@ export function useMemorySync({
   useEffect(() => {
     if (!toast) return;
     const ttl = toast.kind === "confirm" ? CONFIRM_TOAST_MS : INFO_TOAST_MS;
-    const id = setTimeout(() => {
-      if (toast.kind === "confirm") pendingDeleteRef.current = [];
-      setToast(null);
-    }, ttl);
+    const id = setTimeout(() => setToast(null), ttl);
     return () => clearTimeout(id);
   }, [toast]);
 
@@ -134,20 +158,20 @@ export function useMemorySync({
           setSyncedFacts(res.facts);
 
           if (res.status === "updated" && res.addedFacts.length > 0) {
-            pendingDeleteRef.current = [];
+            clearPendingDelete();
             setToast({
               kind: "added",
               message: `Remembered: ${res.addedFacts.map((f) => f.text).join("; ")}`,
             });
           } else if (res.status === "deleted" && res.deletedIds.length > 0) {
-            pendingDeleteRef.current = [];
+            clearPendingDelete();
             setToast({
               kind: "deleted",
               message: `Forgot ${res.deletedIds.length} fact(s).`,
             });
             onDeletedRef.current?.(res.facts);
           } else if (res.status === "ambiguous" && res.ambiguousCandidates.length > 0) {
-            pendingDeleteRef.current = res.ambiguousCandidates.map((f) => f.id);
+            armPendingDelete(res.ambiguousCandidates.map((f) => f.id));
             const names = res.ambiguousCandidates.map((f) => `"${f.text}"`).join(", ");
             setToast({
               kind: "confirm",
@@ -155,22 +179,21 @@ export function useMemorySync({
             });
             onAmbiguousRef.current?.(res.ambiguousCandidates);
           } else {
-            pendingDeleteRef.current = [];
+            clearPendingDelete();
           }
         } catch {
           if (active) setMemoryOffline(true);
         }
       };
 
-      const queued = queueRef.current.then(task, task);
-      queueRef.current = queued;
+      queueRef.current = queueRef.current.then(task, task);
     });
 
     return () => {
       active = false;
       off();
     };
-  }, [bus, client, setSyncedFacts]);
+  }, [armPendingDelete, bus, clearPendingDelete, client, setSyncedFacts]);
 
   return { facts, factsRef, memoryOffline, toast, refresh };
 }

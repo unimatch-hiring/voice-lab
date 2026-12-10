@@ -94,7 +94,7 @@ const ALL_PROD_FILES = [
 ].filter((f) => !isTestOrDecl(f));
 
 describe("ATL invariants", () => {
-  test("1. src/scene/* never imports src/lib/pipeline/*, worker/*, or @elevenlabs/client", () => {
+  test("1. src/scene/* never imports src/lib/pipeline/*, worker/*, server/*, or @elevenlabs/client", () => {
     const known = new Set(ALL_PROD_FILES);
     const sceneProd = ALL_PROD_FILES.filter((f) => f.startsWith("src/scene/"));
     const violations: string[] = [];
@@ -114,7 +114,11 @@ describe("ATL invariants", () => {
         }
         const resolved = resolveRelativeImport(file, spec, known);
         if (!resolved) continue;
-        if (resolved.startsWith("src/lib/pipeline/") || resolved.startsWith("worker/")) {
+        if (
+          resolved.startsWith("src/lib/pipeline/") ||
+          resolved.startsWith("worker/") ||
+          resolved.startsWith("server/")
+        ) {
           violations.push(`${file} -> ${resolved}`);
         } else if (resolved.startsWith("src/lib/") && !allowedDirectLib.has(resolved)) {
           const edge = `${file} -> ${resolved}`;
@@ -147,7 +151,7 @@ describe("ATL invariants", () => {
     expect(oversized).toEqual([]);
   });
 
-  test("4. production runtime import graph across src/ and worker/ is acyclic", () => {
+  test("4. production runtime import graph across src/, worker/, and server/ is acyclic", () => {
     const known = new Set(ALL_PROD_FILES);
     const graph = new Map<string, string[]>();
 

@@ -3,7 +3,6 @@ import { loadConfig } from "./lib/config";
 import { createMemoryClient, MemoryClientError, type MemoryClient } from "./lib/memoryClient";
 import type { ChildFact } from "./lib/types";
 import "./scene/tokens.css";
-import "./admin.css";
 import "./memory.css";
 
 export interface ParentProps {
@@ -33,8 +32,13 @@ export function Parent({ client: providedClient }: ParentProps) {
       setFacts(next);
       setOffline(false);
       setSelected((prev) => new Set([...prev].filter((id) => next.some((f) => f.id === id))));
-    } catch {
-      setOffline(true);
+    } catch (err) {
+      if (err instanceof MemoryClientError) {
+        setOffline(false);
+        setError("Could not read stored facts (HTTP " + err.status + "). You can still erase all facts cleanly.");
+      } else {
+        setOffline(true);
+      }
     } finally {
       setLoading(false);
     }
@@ -123,6 +127,18 @@ export function Parent({ client: providedClient }: ParentProps) {
           <p className="parent-muted">
             Stored facts could not be loaded while the memory server is offline.
           </p>
+        ) : error && facts.length === 0 ? (
+          <div className="parent-toolbar">
+            <p className="parent-muted">Unable to list facts. Use Delete all to reset storage.</p>
+            <button
+              type="button"
+              className="memory-btn-danger-solid"
+              disabled={busy}
+              onClick={() => void runMutation(() => client.clearFacts())}
+            >
+              Delete all
+            </button>
+          </div>
         ) : facts.length === 0 ? (
           <p className="parent-muted">No stored facts about the child.</p>
         ) : (
