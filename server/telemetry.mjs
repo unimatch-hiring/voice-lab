@@ -48,8 +48,12 @@ function sanitizeErrorCode(value) {
 }
 
 /**
+ * @typedef {Object} TelemetrySink
+ * @property {(event: {requestId?: string, op?: string, status?: number, latencyMs?: number, addedCount?: number, deletedCount?: number}) => void} recordRequest
+ *
  * Vendor-free, non-buffering telemetry sink emitting one single-line JSON record
  * per HTTP request using only bounded operational metadata (zero PII or tokens).
+ * @returns {TelemetrySink}
  */
 export function createTelemetrySink({ sink = (line) => console.log(line) } = {}) {
   const write = typeof sink === "function" ? sink : (line) => console.log(line);
@@ -74,8 +78,12 @@ export function createTelemetrySink({ sink = (line) => console.log(line) } = {})
 }
 
 /**
+ * @typedef {Object} ErrorReporter
+ * @property {(event: {requestId?: string, op?: string, status?: number, code?: string}) => void} reportError
+ *
  * Vendor-free error reporter emitting bounded single-line JSON records without
  * raw exception messages, stack traces, query strings, or credentials.
+ * @returns {ErrorReporter}
  */
 export function createErrorReporter({ sink = (line) => console.error(line) } = {}) {
   const write = typeof sink === "function" ? sink : (line) => console.error(line);
