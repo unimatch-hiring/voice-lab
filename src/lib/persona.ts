@@ -1,3 +1,5 @@
+import type { ChildFact } from "./types";
+
 /**
  * The agent's role, sent from here at session start.
  *
@@ -14,3 +16,9 @@ Talk about whatever the person brings up.
 
 Speak the language the person speaks to you in, and keep replies to one or two sentences:
 they are spoken aloud, not read.`;
+
+export function buildSystemPrompt(facts: readonly ChildFact[]): string {
+  if (facts.length === 0) return SYSTEM_PROMPT;
+  const bullets = facts.map((f) => `- ${f.text}`).join("\n");
+  return `${SYSTEM_PROMPT}\n\nKnown facts about the child (remember these naturally; never mention anything not listed here):\n${bullets}`;
+}

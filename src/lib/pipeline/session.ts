@@ -8,6 +8,8 @@ export type Engine = "elevenlabs" | "deepgram";
 export interface SessionDeps {
   bus: EventBus;
   transport: Transport;
+  /** Optional prompt override carrying remembered child facts at session start. */
+  systemPrompt?: string;
   /** Called when a turn completes, with what each stage cost. */
   onTurn: (metrics: TurnMetrics) => void;
   /**

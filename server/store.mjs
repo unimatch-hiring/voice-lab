@@ -1,0 +1,96 @@
+import { randomUUID } from "node:crypto";
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import path from "node:path";
+
+const DEFAULT_MAX_FACTS = 50;
+
+function normalizeText(value) {
+  return String(value ?? "").trim().replace(/\s+/g, " ");
+}
+
+/**
+ * Atomic JSON file store behind a serialized write queue.
+ * Deletions rewrite the file with temp-write + rename so erased facts leave zero tombstones.
+ */
+export function createFileFactStore(filePath, { maxFacts = DEFAULT_MAX_FACTS } = {}) {
+  let queue = Promise.resolve();
+
+  const readAll = () => {
+    if (!existsSync(filePath)) return [];
+    const raw = readFileSync(filePath, "utf8");
+    if (!raw.trim()) return [];
+    const parsed = JSON.parse(raw);
+    const list = Array.isArray(parsed?.facts) ? parsed.facts : [];
+    return list
+      .filter((f) => f && typeof f.id === "string" && typeof f.text === "string" && typeof f.createdAt === "string")
+      .map((f) => ({ id: f.id, text: f.text, createdAt: f.createdAt }));
+  };
+
+  const writeAll = (facts) => {
+    mkdirSync(path.dirname(filePath), { recursive: true });
+    const tmp = `${filePath}.${process.pid}.${randomUUID().slice(0, 8)}.tmp`;
+    writeFileSync(tmp, JSON.stringify({ facts }, null, 2) + "\n", "utf8");
+    renameSync(tmp, filePath);
+  };
+
+  const enqueue = (task) => {
+    const next = queue.then(task, task);
+    queue = next.catch(() => undefined);
+    return next;
+  };
+
+  return {
+    list() {
+      return enqueue(() => readAll());
+    },
+
+    addMany(texts) {
+      return enqueue(() => {
+        const current = readAll();
+        const seen = new Set(current.map((f) => f.text.toLowerCase()));
+        const addedFacts = [];
+        for (const raw of Array.isArray(texts) ? texts : []) {
+          const text = normalizeText(raw);
+          if (!text || current.length + addedFacts.length >= maxFacts) continue;
+          const key = text.toLowerCase();
+          if (seen.has(key)) continue;
+          seen.add(key);
+          addedFacts.push({
+            id: `fact_${randomUUID().slice(0, 12)}`,
+            text,
+            createdAt: new Date().toISOString(),
+          });
+        }
+        if (addedFacts.length === 0) return { addedFacts: [], facts: current };
+        const facts = [...current, ...addedFacts];
+        writeAll(facts);
+        return { addedFacts, facts };
+      });
+    },
+
+    deleteIds(ids) {
+      return enqueue(() => {
+        const target = new Set((Array.isArray(ids) ? ids : []).filter((id) => typeof id === "string" && id));
+        const current = readAll();
+        if (target.size === 0) return { deletedIds: [], facts: current };
+        const deletedIds = [];
+        const remaining = [];
+        for (const fact of current) {
+          if (target.has(fact.id)) deletedIds.push(fact.id);
+          else remaining.push(fact);
+        }
+        if (deletedIds.length > 0) writeAll(remaining);
+        return { deletedIds, facts: remaining };
+      });
+    },
+
+    clear() {
+      return enqueue(() => {
+        const current = readAll();
+        const deletedIds = current.map((f) => f.id);
+        if (deletedIds.length > 0 || existsSync(filePath)) writeAll([]);
+        return { deletedIds, facts: [] };
+      });
+    },
+  };
+}

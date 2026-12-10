@@ -9,10 +9,15 @@ Live: https://unimatch-hiring.github.io/voice-lab/
 
 ## Running it
 
+Frontend and memory backend run as separate processes:
+
 ```sh
 npm ci
+npm run server  # http://127.0.0.1:8788 (persistent child memory backend)
 npm run dev     # http://localhost:5173
 ```
+
+The memory backend (`server/`) stores extracted facts on disk under `server/data/facts.json` (configurable via `MEMORY_DATA_DIR`, `PORT`, `HOST`, `WORKER_URL`, and `VIBE_TOKEN`). The frontend points to `http://127.0.0.1:8788` by default (`VITE_MEMORY_URL` overrides) and opens the unauthenticated parent management page at `?parent`.
 
 The conversation runs on [ElevenLabs
 Agents](https://elevenlabs.io/docs/agents-platform/overview), so it needs a deployed Worker
@@ -58,6 +63,7 @@ page: [docs/deploy.md](docs/deploy.md#where-previews-live).
 - `src/lib/` — transport, config, token storage, the mouth's signal path
 - `src/lib/persona.ts` — the agent's role, sent as an override when the session opens
 - `src/scene/` — the scene; reads the event stream only and knows nothing about the pipeline
+- `server/` — standalone persistent child memory backend & LLM fact/delete-intent processor
 - `worker/` — Cloudflare Worker minting short-lived tokens (no audio flows through it)
 - `tools/` — sprite builder for the character
 

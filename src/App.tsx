@@ -5,7 +5,9 @@ import type { Engine, SessionDeps, VoiceSession } from "./lib/pipeline/session";
 import { BACKUP_ENGINE_NOTICE } from "./lib/engine";
 import { createTransport, WorkerError } from "./lib/transport";
 import { loadConfig } from "./lib/config";
-import type { TurnMetrics } from "./lib/types";
+import { buildSystemPrompt } from "./lib/persona";
+import { useMemorySync } from "./lib/useMemorySync";
+import type { ChildFact, TurnMetrics } from "./lib/types";
 import { loadToken, saveToken } from "./lib/tokenStore";
 import { Recorder, fixtureFilename, toFixtureJson } from "./lib/recorder";
 import { Waterfall } from "./scene/Waterfall";
@@ -13,6 +15,7 @@ import { StageBreakdown } from "./scene/StageBreakdown";
 import { Transcript } from "./scene/Transcript";
 import { Mouth } from "./scene/Mouth";
 import "./scene/tokens.css";
+import "./memory.css";
 
 /**
  * Turns a failed start into something the visitor can act on. The browser's own wording
@@ -115,6 +118,15 @@ export function App() {
   const sessionRef = useRef<VoiceSession | null>(null);
   /** The engine the last start attempt used, so its failure is worded for that engine. */
   const engineRef = useRef<Engine>("elevenlabs");
+  const reconnectingRef = useRef(false);
+  const reconnectFactsRef = useRef<((nextFacts: ChildFact[]) => void) | null>(null);
+
+  const memory = useMemorySync({
+    bus,
+    memoryUrl: config.memoryUrl,
+    vibeToken: config.vibeToken,
+    onFactsDeleted: (nextFacts) => reconnectFactsRef.current?.(nextFacts),
+  });
 
   const sessionDeps = useMemo((): SessionDeps => {
     return {
@@ -125,6 +137,7 @@ export function App() {
         recorder.addTurn(turn);
       },
       onEnded: (reason, message) => {
+        if (reconnectingRef.current) return;
         setTalking(false);
         // The agent can hang up on its own, in which case the transport button is never
         // pressed — without this the recording of that conversation is simply lost.
@@ -163,6 +176,51 @@ export function App() {
   };
   saveRecordingRef.current = recording ? saveRecording : null;
 
+  const startWithFacts = useCallback(
+    async (facts: readonly ChildFact[]) => {
+      // An old Worker without the engine route means the default engine, not a failure.
+      const current = await transport.engine().catch(() => "elevenlabs" as const);
+      if (!mountedRef.current) return;
+      setEngine(current);
+      engineRef.current = current;
+      const generation = generationRef.current;
+      const session = createSession(current, {
+        ...sessionDeps,
+        systemPrompt: buildSystemPrompt(facts),
+      });
+      sessionRef.current = session;
+      await session.start();
+      // Torn down mid-start: stop() then found nothing open yet, so the session is ours to close.
+      if (generation !== generationRef.current) {
+        await session.stop();
+        return;
+      }
+      setTalking(true);
+    },
+    [sessionDeps, transport],
+  );
+
+  reconnectFactsRef.current = (nextFacts: ChildFact[]) => {
+    const active = sessionRef.current;
+    if (!active?.isRunning || startingRef.current) return;
+    void (async () => {
+      startingRef.current = true;
+      reconnectingRef.current = true;
+      generationRef.current += 1;
+      try {
+        await active.stop();
+        if (!mountedRef.current) return;
+        await startWithFacts(nextFacts);
+      } catch (e) {
+        setError(startFailureMessage(e, engineRef.current));
+        setTalking(false);
+      } finally {
+        reconnectingRef.current = false;
+        startingRef.current = false;
+      }
+    })();
+  };
+
   const toggleConversation = async () => {
     if (startingRef.current) return;
     setError(null);
@@ -182,21 +240,7 @@ export function App() {
         setSavedAs(null);
         recorder.start();
       }
-      // An old Worker without the engine route means the default engine, not a failure.
-      const current = await transport.engine().catch(() => "elevenlabs" as const);
-      if (!mountedRef.current) return;
-      setEngine(current);
-      engineRef.current = current;
-      const generation = generationRef.current;
-      const session = createSession(current, sessionDeps);
-      sessionRef.current = session;
-      await session.start();
-      // Torn down mid-start: stop() then found nothing open yet, so the session is ours to close.
-      if (generation !== generationRef.current) {
-        await session.stop();
-        return;
-      }
-      setTalking(true);
+      await startWithFacts(memory.factsRef.current);
     } catch (e) {
       setError(startFailureMessage(e, engineRef.current));
       setTalking(false);
@@ -232,6 +276,9 @@ export function App() {
             {config.offline ? "no token" : "live"}
           </span>
           <span className="spacer" />
+          <a className="memory-link" href="?parent">
+            Parent
+          </a>
           <span>window 6s</span>
           {/* With no token the gate is open anyway, so the toggle would move nothing. */}
           {!config.offline && (
@@ -258,6 +305,21 @@ export function App() {
         )}
 
         <div className="panel-body">
+          {memory.memoryOffline && (
+            <div className="memory-banner" aria-live="polite">
+              <span>Memory server offline — voice chat still works.</span>
+              <button type="button" className="memory-btn" onClick={() => void memory.refresh()}>
+                Retry
+              </button>
+            </div>
+          )}
+
+          {memory.toast && (
+            <p className="memory-toast" data-kind={memory.toast.kind} aria-live="polite">
+              {memory.toast.message}
+            </p>
+          )}
+
           {engine === "deepgram" && (
             <p className="engine-notice" role="status">
               {BACKUP_ENGINE_NOTICE}

@@ -42,3 +42,9 @@ export type PipelineEvent =
   // are no such events and the scene shows 0.
   | { type: "audio-level"; rms: number; at: number }
   | { type: "turn-end"; at: number; metrics: TurnMetrics };
+
+export interface ChildFact {
+  id: string;
+  text: string;
+  createdAt: string;
+}

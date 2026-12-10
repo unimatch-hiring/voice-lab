@@ -1,0 +1,121 @@
+const DEFAULT_WORKER_URL = "https://voice-lab-token-minter.shupilkin.workers.dev";
+const DEFAULT_MODEL = "openai/gpt-4o-mini";
+const DEFAULT_TIMEOUT_MS = 10_000;
+const MAX_COMPLETION_TOKENS = 300;
+
+const SYSTEM_INSTRUCTIONS = `You maintain a child's memory bullets for a friendly voice assistant.
+Given existing stored facts (each with id and text) and one new child utterance, return STRICT JSON ONLY:
+{"add": string[], "deleteIds": string[], "deleteAmbiguous": string[]}
+
+Rules:
+1. "add": extract concise third-person facts the child explicitly shared about themselves (e.g. "Name is Leo", "Has a dog named Max", "Likes drawing dinosaurs").
+   NEVER extract duplicates of existing facts.
+   NEVER extract sensitive PII: home/street address, phone number, email, school name, or full surname.
+2. "deleteIds": ONLY when the child asks to forget/delete a specific fact and exactly one existing fact clearly matches, return its exact id.
+3. "deleteAmbiguous": when the child expresses a delete/forget intent that matches multiple existing facts OR is unclear/broad, return the matching candidate ids here and leave "deleteIds" empty.
+4. Never include commentary or markdown fences; output valid JSON only.`;
+
+function extractJsonObject(raw) {
+  const trimmed = String(raw ?? "").trim();
+  const fenced = trimmed.match(/```(?:json)?\s*([\s\S]*?)```/i);
+  const candidate = fenced ? fenced[1].trim() : trimmed;
+  const start = candidate.indexOf("{");
+  const end = candidate.lastIndexOf("}");
+  if (start === -1 || end <= start) return null;
+  return JSON.parse(candidate.slice(start, end + 1));
+}
+
+function stringList(value, limit = 10) {
+  if (!Array.isArray(value)) return [];
+  return value
+    .filter((v) => typeof v === "string")
+    .map((v) => v.trim())
+    .filter(Boolean)
+    .slice(0, limit);
+}
+
+/**
+ * Calls the existing Worker /llm/v1/chat/completions OpenRouter proxy without modifying worker/.
+ * Fails open on network, auth, or malformed JSON errors without logging secrets or child facts.
+ */
+export function createWorkerLlmClient({
+  workerUrl = DEFAULT_WORKER_URL,
+  defaultToken = "",
+  model = DEFAULT_MODEL,
+  timeoutMs = DEFAULT_TIMEOUT_MS,
+  fetchImpl = fetch,
+} = {}) {
+  const baseUrl = String(workerUrl).replace(/\/+$/, "");
+
+  return {
+    async analyzeUtterance({ text, existingFacts, vibeToken }) {
+      const token = String(vibeToken || defaultToken || "").trim();
+      if (!token) {
+        return { ok: false, reason: "missing_token", add: [], deleteIds: [], deleteAmbiguous: [] };
+      }
+
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), timeoutMs);
+      try {
+        const payloadFacts = (Array.isArray(existingFacts) ? existingFacts : [])
+          .slice(0, 50)
+          .map((f) => ({ id: f.id, text: f.text }));
+
+        const response = await fetchImpl(`${baseUrl}/llm/v1/chat/completions`, {
+          method: "POST",
+          signal: controller.signal,
+          headers: {
+            "content-type": "application/json",
+            "x-vibe-token": token,
+          },
+          body: JSON.stringify({
+            model,
+            max_tokens: MAX_COMPLETION_TOKENS,
+            temperature: 0,
+            messages: [
+              { role: "system", content: SYSTEM_INSTRUCTIONS },
+              {
+                role: "user",
+                content: JSON.stringify({ existingFacts: payloadFacts, utterance: text }),
+              },
+            ],
+          }),
+        });
+
+        if (!response.ok) {
+          return {
+            ok: false,
+            reason: `upstream_${response.status}`,
+            add: [],
+            deleteIds: [],
+            deleteAmbiguous: [],
+          };
+        }
+
+        const body = await response.json();
+        const content = body?.choices?.[0]?.message?.content ?? "";
+        const parsed = extractJsonObject(content);
+        if (!parsed || typeof parsed !== "object") {
+          return { ok: false, reason: "invalid_json", add: [], deleteIds: [], deleteAmbiguous: [] };
+        }
+
+        return {
+          ok: true,
+          add: stringList(parsed.add, 5),
+          deleteIds: stringList(parsed.deleteIds, 10),
+          deleteAmbiguous: stringList(parsed.deleteAmbiguous, 10),
+        };
+      } catch (err) {
+        return {
+          ok: false,
+          reason: err?.name === "AbortError" ? "timeout" : "network_error",
+          add: [],
+          deleteIds: [],
+          deleteAmbiguous: [],
+        };
+      } finally {
+        clearTimeout(timer);
+      }
+    },
+  };
+}

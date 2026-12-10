@@ -1,6 +1,7 @@
 import { createRoot } from "react-dom/client";
 import { App } from "./App";
 import { Admin } from "./Admin";
+import { Parent } from "./Parent";
 import { LipSyncBench } from "./bench/LipSyncBench";
 import { pickRoute } from "./lib/route";
 
@@ -12,6 +13,7 @@ const pages = {
   app: () => <App />,
   admin: () => <Admin />,
   "admin-unavailable": () => <p>The admin page is not available in a preview.</p>,
+  parent: () => <Parent />,
   bench: () => <LipSyncBench />,
 };
 
