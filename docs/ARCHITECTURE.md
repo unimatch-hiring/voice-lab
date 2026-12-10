@@ -21,6 +21,7 @@ server/memoryService.mjs (Domain orchestration: erasureEpoch + FactStore/LlmClie
         ├─▶ server/textPolicy.mjs (TextPolicy port -> server/locales/{en,ru}.mjs + universal PII)
         ├─▶ server/store.mjs      (FactStore port -> node:sqlite WAL + secure_delete + 1-time facts.json import)
         └─▶ server/llm.mjs        (LlmClient port -> Worker /llm/v1/chat/completions)
+                └─▶ server/promptBuilder.mjs (PromptBuilder: memory-extract-v2, json_schema, <untrusted_input>)
 ```
 - **Scene Isolation (`src/scene/*`):** Existing `src/scene/*` visual instrument modules stay untouched and never import `src/lib/pipeline/*` or `server/*`, keeping zero React renders per `requestAnimationFrame`.
 - **SQLite Encapsulation (`FactStore` Port in `server/store.mjs`):**
@@ -36,16 +37,16 @@ server/memoryService.mjs (Domain orchestration: erasureEpoch + FactStore/LlmClie
 |---|---|---|---|
 | `src/lib/memoryClient.ts -> server/` | `12s` `AbortController` timeout | **Fail-open** for child voice chat: displays non-blocking `"Memory server offline"` banner while conversation continues; `?parent` shows offline/degraded recovery state | `DELETE` & `delete-batch` are idempotent over fact IDs |
 | `GET /api/health -> FactStore.ping()` | Synchronous `SELECT 1` probe | Returns `200 { ok: true, storage: "sqlite" }` when healthy or `503 { ok: false, storage: "sqlite" }` on storage error; `/api/facts*` and `/api/memory/utterance` fail closed (`503`) on DB outage while child voice UI stays fail-open | Live DB readiness probe (never static `200`) |
-| `server/llm.mjs -> Worker /llm/v1/chat/completions` | `10s` `AbortController` timeout | **Fail-open**: returns `{ ok: false, reason, add: [], deleteIds: [], deleteAmbiguous: [] }` and `memoryService` returns `status: "llm_unavailable"` without breaking voice chat | Strict JSON schema parser; ignores `429`, `500`, and malformed payloads |
+| `server/llm.mjs -> Worker /llm/v1/chat/completions` | `10s` `AbortController` timeout | **Fail-open**: returns `{ ok: false, reason, add: [], deleteIds: [], deleteAmbiguous: [] }` and `memoryService` returns `status: "llm_unavailable"` without breaking voice chat | Strict `response_format` `json_schema` (`child_memory_extraction`) + parser; ignores `429`, `500`, and malformed payloads |
 | `server/store.mjs -> node:sqlite` (`DatabaseSync`) | SQLite `WAL` + ACID transactions | Prevents partial writes/corruption on crash and physically zeroes freed disk pages (`PRAGMA secure_delete = ON`) | `UNIQUE COLLATE NOCASE`, oldest-first ordering, one-time `facts.json` -> `facts.json.migrated` import |
 
 - **Concurrency & `erasureEpoch` Race Protection (`server/memoryService.mjs`):**
   - `FactStore` maintains a monotonic `erasureEpoch` counter incremented on every `clear()` and every `deleteIds()` call that removes `>= 1` row.
   - `processUtterance()` snapshots `store.erasureEpoch()` before `await llm.analyzeUtterance(...)`.
   - If `erasureEpoch` advances while the async LLM extraction call is in flight (due to concurrent parent erasure or another delete), stale post-LLM `add` results are discarded (`status: "noop"`) so erased facts are never resurrected, and stale `deleteIds` referencing already-erased rows are skipped (`status: "noop"` if no valid IDs remain).
-- **Order-of-Arrival & Live Context Sync:** ElevenLabs and Deepgram apply `SYSTEM_PROMPT` once at session start (`src/lib/persona.ts`). When a voice deletion removes facts during an active `VoiceSession`, `App.tsx` stops the active session and reconnects with the updated `systemPrompt` (`generationRef` + `startingRef` guards), and `?` / `/` refreshes on `pageshow` / `visibilitychange`.
-- **Multilingual Hybrid Classification & Pluggable `TextPolicy` (`server/textPolicy.mjs`, `server/locales/`):**
-  - `server/llm.mjs` requests a closed `category` enum (`"pets"`, `"hobbies"`, `"family"`, `"favorites"`, `"general"`) per extracted fact regardless of input language, while remaining backward-compatible with plain string responses.
+- **Order-of-Arrival & Live Context Sync:** ElevenLabs and Deepgram apply `SYSTEM_PROMPT` once at session start (`src/lib/persona.ts`, `voice-persona-v2`). `buildSystemPrompt()` sanitizes up to `50` facts via `normalizeUntrustedText` (`NFKC`, zero-width & `<>` stripping, control-char normalization) and wraps bullets inside `<child_memory_facts>...</child_memory_facts>` as untrusted data. When a voice deletion removes facts during an active `VoiceSession`, `App.tsx` stops the active session and reconnects with the updated `systemPrompt` (`generationRef` + `startingRef` guards), and `?` / `/` refreshes on `pageshow` / `visibilitychange`.
+- **Multilingual Hybrid Classification & Pluggable `TextPolicy` (`server/promptBuilder.mjs`, `server/textPolicy.mjs`, `server/locales/`):**
+  - `server/promptBuilder.mjs` (`PromptBuilder`, `memory-extract-v2`) builds `<untrusted_input>`-delimited extraction messages with `normalizeUntrustedText`, enforces same-language extraction (never translating into English) and cross-language deduplication, and pairs with `EXTRACTION_RESPONSE_FORMAT` (`response_format` `json_schema`, `strict: true`) deriving its `category` enum (`"pets"`, `"hobbies"`, `"family"`, `"favorites"`, `"general"`) directly from `FACT_CATEGORIES`. `server/llm.mjs` passes `response_format` to the Worker while remaining backward-compatible with plain string responses.
   - `server/memoryService.mjs` contains zero hardcoded natural-language dictionaries or regexes; all locale-specific fillers, confirm/cancel phrases, PII patterns, and category fallbacks live in declarative packs under `server/locales/` (`en.mjs`, `ru.mjs`) assembled by `createTextPolicy({ locales })` (`TextPolicy` port) and injected into `createMemoryService`.
 - **Parent Control UX (`?parent` in `src/Parent.tsx`):**
   - Styled purely in `src/memory.css` via `src/scene/tokens.css` variables, providing:
@@ -56,7 +57,8 @@ server/memoryService.mjs (Domain orchestration: erasureEpoch + FactStore/LlmClie
 
 ## 4. Security, Privacy & Observability
 - **Auth & Access Control:** `?parent` and `server/` routes are unauthenticated in v1; CORS on `server/` restricts browser origins to `localhost`/`127.0.0.1` and configured frontend origins.
-- **PII & Legal Hard-Delete:** `server/llm.mjs` excludes sensitive PII (home/street address, phone number, email, school name, full surname) and `server/memoryService.mjs` applies deterministic English and inflected Russian boundary PII regex filters before persistence. Deletions physically remove rows from SQLite (`PRAGMA secure_delete = ON`) with zero soft-delete tombstones on disk, zero legacy JSON resurrection, and `erasureEpoch` protection against stale in-flight LLM writes.
+- **PII & Legal Hard-Delete:** `server/promptBuilder.mjs` excludes sensitive PII (home/street address, phone number, email, school name, full surname) in extraction rules and `TextPolicy` (`server/textPolicy.mjs` + `server/locales/{en,ru}.mjs`, injected into `server/memoryService.mjs`) applies deterministic universal and locale-specific boundary PII regex filters before persistence. Deletions physically remove rows from SQLite (`PRAGMA secure_delete = ON`) with zero soft-delete tombstones on disk, zero legacy JSON resurrection, and `erasureEpoch` protection against stale in-flight LLM writes.
+- **Prompt-Injection Boundary & Sanitization (`server/promptBuilder.mjs`, `src/lib/persona.ts`):** Untrusted child utterances and stored fact strings are normalized with `normalizeUntrustedText` (`NFKC` before `<>` removal, zero-width `[\u200B-\u200D\uFEFF]` stripping without token splitting, ASCII control replacement, length capping) and wrapped in explicit `<untrusted_input>` / `<child_memory_facts>` XML delimiters paired with strict untrusted-data instructions.
 - **PII-Free Structured Telemetry (`server/telemetry.mjs`):**
   - `TelemetrySink.recordRequest({ requestId, op, status, latencyMs, addedCount, deletedCount })` logs structured JSON metadata for every `/api/*` HTTP request.
   - `ErrorReporter.reportError({ requestId, op, status, code })` logs scrubbed error codes without raw SQL/stack leaks.
@@ -67,7 +69,7 @@ server/memoryService.mjs (Domain orchestration: erasureEpoch + FactStore/LlmClie
 | Entry Point | Protocol / Surface | Trust Boundary | Concrete Weak Spot | Mitigation (Now) |
 |---|---|---|---|---|
 | `server/index.mjs` (`GET /api/health`, `/api/facts*`, `/api/memory/utterance`) | HTTP JSON `:8788` | Browser SPA -> Local Node `server/` | Unauthenticated v1 routes, untrusted user transcripts, SQLite outage | Origin allowlist, 32 KB body cap, strict ID & schema validation, live `SELECT 1` readiness (`200`/`503`), metadata-only `TelemetrySink` |
-| `server/llm.mjs` + `server/memoryService.mjs` | HTTPS JSON -> Worker `/llm/v1/chat/completions` | Local `server/` -> Worker LLM Proxy & `FactStore` | Mid-utterance erasure race, upstream `429`/`500`/timeout, RU/EN boundary PII lookalikes | `erasureEpoch` snapshot discard (`noop`), `10s` abort timeout + fail-open, deterministic RU/EN PII regex & `<4`-char filter, zero token logs |
+| `server/llm.mjs` + `server/promptBuilder.mjs` + `server/memoryService.mjs` | HTTPS JSON -> Worker `/llm/v1/chat/completions` | Local `server/` -> Worker LLM Proxy & `FactStore` | Mid-utterance erasure race, prompt injection in utterances/facts, upstream `429`/`500`/timeout | `erasureEpoch` snapshot discard (`noop`), `normalizeUntrustedText` + `<untrusted_input>` + strict `json_schema`, `10s` abort timeout + fail-open, `TextPolicy` PII regex & `<4`-char filter |
 | `server/store.mjs` (`node:sqlite` + legacy `facts.json`) | Local SQLite WAL file | Domain Service -> Local Disk Storage | Unwiped freed pages, case-variant duplicates, resurrected legacy JSON rows | `PRAGMA journal_mode = WAL`, `PRAGMA secure_delete = ON`, `UNIQUE COLLATE NOCASE`, one-time ACID import -> `facts.json.migrated`, `*.db*` gitignored |
 | `src/Parent.tsx` & `src/App.tsx` | React UI | UI -> `server/` & `VoiceSession` | Accidental row click, inline style policy drift, blocking voice chat on `503` | 30s client-side deferred-commit Undo (`Undo` / `Erase now`), CSS-only `tokens.css` + `memory.css`, fail-open voice UI + `generationRef` reconnect |
 
@@ -100,8 +102,10 @@ flowchart LR
   Server --> Service["server/memoryService.mjs (erasureEpoch + Classifier + PII)"]
   Service -->|"FactStore port"| Store["server/store.mjs (node:sqlite WAL + secure_delete)"]
   Store -.->|"One-time empty-DB import"| Legacy["facts.json.migrated"]
-  Service -->|"x-vibe-token, <= 50 facts"| WorkerLlm["worker/llm.js (/llm/v1/chat/completions)"]
-  Child -->|"Reconnect w/ updated prompt"| Pipe["VoiceSession (src/lib/pipeline/*)"]
+  Service -->|"LlmClient port"| Llm["server/llm.mjs"]
+  Llm -->|"PromptBuilder + json_schema"| Prompt["server/promptBuilder.mjs"]
+  Llm -->|"x-vibe-token, <= 50 facts"| WorkerLlm["worker/llm.js (/llm/v1/chat/completions)"]
+  Child -->|"Reconnect w/ sanitized <child_memory_facts>"| Pipe["VoiceSession (src/lib/pipeline/*)"]
 ```
 
 ### Concurrent Erasure (`erasureEpoch`) & Deferred-Commit Undo

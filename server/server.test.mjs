@@ -86,8 +86,10 @@ describe("H2 loopback HTTP /api/health, SQLite persistence, and PII-free telemet
       deleteAmbiguous: [],
     };
     let seenToken = "";
+    const seenBodies = [];
     const workerUrl = await startStubWorker((req, body) => {
       seenToken = String(req.headers["x-vibe-token"] ?? "");
+      seenBodies.push(body);
       if (body.model !== "openai/gpt-4o-mini") {
         return { status: 400, body: { error: { message: "bad model" } } };
       }
@@ -106,6 +108,10 @@ describe("H2 loopback HTTP /api/health, SQLite persistence, and PII-free telemet
     assert.equal(addRes.status, 200);
     const added = await addRes.json();
     assert.equal(seenToken, "vibe_test_123");
+    assert.equal(seenBodies[0]?.response_format?.type, "json_schema");
+    assert.equal(seenBodies[0]?.response_format?.json_schema?.strict, true);
+    assert.equal(seenBodies[0]?.messages?.[1]?.content.startsWith("<untrusted_input>\n"), true);
+    assert.equal(seenBodies[0]?.messages?.[1]?.content.endsWith("\n</untrusted_input>"), true);
     assert.equal(added.status, "updated");
     assert.equal(added.facts.length, 3);
     assert.deepEqual(

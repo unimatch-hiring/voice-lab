@@ -1,24 +1,9 @@
-import { FACT_CATEGORIES } from "./textPolicy.mjs";
+import { createExtractionPromptBuilder } from "./promptBuilder.mjs";
 
 const DEFAULT_WORKER_URL = "https://voice-lab-token-minter.shupilkin.workers.dev";
 const DEFAULT_MODEL = "openai/gpt-4o-mini";
 const DEFAULT_TIMEOUT_MS = 10_000;
 const MAX_COMPLETION_TOKENS = 300;
-const CATEGORY_UNION = FACT_CATEGORIES.map((c) => JSON.stringify(c)).join("|");
-const CATEGORY_LIST = JSON.stringify(FACT_CATEGORIES);
-
-const SYSTEM_INSTRUCTIONS = `You maintain a child's memory bullets for a friendly voice assistant.
-Given existing stored facts (each with id and text) and one new child utterance, return STRICT JSON ONLY:
-{"add": [{"text": string, "category": ${CATEGORY_UNION}}], "deleteIds": string[], "deleteAmbiguous": string[]}
-
-Rules:
-1. "add": extract concise third-person facts the child explicitly shared about themselves (e.g. "Name is Leo", "Has a dog named Max", "Likes drawing dinosaurs") and assign each fact's "category" strictly from ${CATEGORY_LIST} regardless of input language.
-   NEVER extract duplicates of existing facts.
-   NEVER extract sensitive PII: home/street address, phone number, email, school name, or full surname.
-2. "deleteIds": ONLY when the child asks to forget/delete a specific fact and exactly one existing fact clearly matches, return its exact id.
-3. "deleteAmbiguous": when the child expresses a delete/forget intent that matches multiple existing facts OR is unclear/broad, return the matching candidate ids here and leave "deleteIds" empty.
-4. When "pendingDeleteIds" is provided (previously ambiguous candidates) and the child clarifies which candidate(s) to forget vs keep (e.g. "just the dinosaurs, not robots"), put ONLY the selected candidate id(s) into "deleteIds".
-5. Never include commentary or markdown fences; output valid JSON only.`;
 
 function extractJsonObject(raw) {
   const trimmed = String(raw ?? "").trim();
@@ -76,6 +61,7 @@ export function createWorkerLlmClient({
   model = DEFAULT_MODEL,
   timeoutMs = DEFAULT_TIMEOUT_MS,
   fetchImpl = fetch,
+  promptBuilder = createExtractionPromptBuilder(),
 } = {}) {
   const baseUrl = String(workerUrl || DEFAULT_WORKER_URL).replace(/\/+$/, "");
 
@@ -89,10 +75,6 @@ export function createWorkerLlmClient({
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), timeoutMs);
       try {
-        const payloadFacts = (Array.isArray(existingFacts) ? existingFacts : [])
-          .slice(0, 50)
-          .map((f) => ({ id: f.id, text: f.text }));
-
         const response = await fetchImpl(`${baseUrl}/llm/v1/chat/completions`, {
           method: "POST",
           signal: controller.signal,
@@ -104,19 +86,8 @@ export function createWorkerLlmClient({
             model,
             max_tokens: MAX_COMPLETION_TOKENS,
             temperature: 0,
-            messages: [
-              { role: "system", content: SYSTEM_INSTRUCTIONS },
-              {
-                role: "user",
-                content: JSON.stringify({
-                  existingFacts: payloadFacts,
-                  ...(Array.isArray(pendingDeleteIds) && pendingDeleteIds.length > 0
-                    ? { pendingDeleteIds }
-                    : {}),
-                  utterance: text,
-                }),
-              },
-            ],
+            response_format: promptBuilder.responseFormat,
+            messages: promptBuilder.buildMessages({ text, existingFacts, pendingDeleteIds }),
           }),
         });
 
