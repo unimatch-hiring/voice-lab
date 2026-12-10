@@ -9,6 +9,12 @@ function normalizeText(value) {
 }
 
 /**
+ * @typedef {Object} FactStore
+ * @property {() => Promise<Array<{id: string, text: string, createdAt: string}>>} list
+ * @property {(texts: string[]) => Promise<{addedFacts: Array<object>, facts: Array<object>}>} addMany
+ * @property {(ids: string[]) => Promise<{deletedIds: string[], facts: Array<object>}>} deleteIds
+ * @property {() => Promise<{deletedIds: string[], facts: Array<object>}>} clear
+ *
  * Atomic JSON file store behind a serialized write queue.
  * Deletions rewrite the file with temp-write + rename so erased facts leave zero tombstones.
  */
