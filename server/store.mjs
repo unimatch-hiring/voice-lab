@@ -2,20 +2,14 @@ import { randomUUID } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync } from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { DEFAULT_CATEGORY, normalizeCategory } from "./textPolicy.mjs";
 
 const DEFAULT_MAX_FACTS = 50;
-const VALID_CATEGORIES = new Set(["pets", "hobbies", "family", "favorites", "general"]);
 const DELETE_CHUNK_SIZE = 400;
 export const INSPECT_PRAGMAS = Symbol.for("voiceLab.factStore.pragmas");
 
 function normalizeText(value) {
   return String(value ?? "").trim().replace(/\s+/g, " ");
-}
-
-function normalizeCategory(value) {
-  if (typeof value !== "string") return "general";
-  const clean = value.trim().toLowerCase();
-  return VALID_CATEGORIES.has(clean) ? clean : "general";
 }
 
 function resolveLegacyPath(filePath, legacyJsonPath) {
@@ -105,7 +99,7 @@ function migrateLegacyJson(db, legacyPath, maxFacts) {
       const createdAt = entry.createdAt.trim();
       if (!id || !text || !createdAt) continue;
 
-      const info = insertStmt.run(id, text, normalizeCategory(entry.category), createdAt);
+      const info = insertStmt.run(id, text, normalizeCategory(entry.category, DEFAULT_CATEGORY), createdAt);
       if (Number(info.changes) === 1) imported += 1;
     }
 
@@ -117,13 +111,14 @@ function mapRow(row) {
   return {
     id: row.id,
     text: row.text,
-    category: normalizeCategory(row.category),
+    category: normalizeCategory(row.category, DEFAULT_CATEGORY),
     createdAt: row.created_at,
   };
 }
 
 /**
  * @typedef {Object} FactStore
+ * @property {string} storageKind
  * @property {() => Promise<Array<{id: string, text: string, category: string, createdAt: string}>>} list
  * @property {(items: Array<string | {text: string, category?: string}>) => Promise<{addedFacts: Array<object>, facts: Array<object>}>} addMany
  * @property {(ids: string[]) => Promise<{deletedIds: string[], facts: Array<object>}>} deleteIds
@@ -194,6 +189,8 @@ export function createSqliteFactStore(filePath, { maxFacts = DEFAULT_MAX_FACTS, 
   };
 
   const store = {
+    storageKind: "sqlite",
+
     list() {
       return enqueue(() => {
         ensureOpen();
@@ -219,7 +216,7 @@ export function createSqliteFactStore(filePath, { maxFacts = DEFAULT_MAX_FACTS, 
             const text = normalizeText(rawText);
             if (!text) continue;
 
-            const category = isObj ? normalizeCategory(item.category) : "general";
+            const category = isObj ? normalizeCategory(item.category, DEFAULT_CATEGORY) : DEFAULT_CATEGORY;
             const id = `fact_${randomUUID().slice(0, 12)}`;
             const createdAt = new Date().toISOString();
             const info = insertFactStmt.run(id, text, category, createdAt);

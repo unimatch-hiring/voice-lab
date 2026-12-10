@@ -1,9 +1,17 @@
 import { enLocalePack } from "./locales/en.mjs";
 import { ruLocalePack } from "./locales/ru.mjs";
 
-export const FACT_CATEGORIES = Object.freeze(["pets", "hobbies", "family", "favorites", "general"]);
+export const DEFAULT_CATEGORY = "general";
+export const FACT_CATEGORIES = Object.freeze(["pets", "hobbies", "family", "favorites", DEFAULT_CATEGORY]);
 
 const CATEGORY_SET = new Set(FACT_CATEGORIES);
+
+/** Normalize a raw category string to a valid FactCategory, or return fallback when invalid. */
+export function normalizeCategory(value, fallback = null) {
+  if (typeof value !== "string") return fallback;
+  const clean = value.trim().toLowerCase();
+  return CATEGORY_SET.has(clean) ? clean : fallback;
+}
 
 /** Language-agnostic structural PII rules (emails and phone numbers). */
 export const UNIVERSAL_PII_PATTERNS = Object.freeze([
@@ -61,15 +69,9 @@ export function createTextPolicy({
     return String(text ?? "").trim().replace(/\s+/g, " ");
   }
 
-  function normalizeCategory(value) {
-    if (typeof value !== "string") return null;
-    const clean = value.trim().toLowerCase();
-    return CATEGORY_SET.has(clean) ? clean : null;
-  }
-
   return {
     normalizeFact,
-    normalizeCategory,
+    normalizeCategory: (value) => normalizeCategory(value, null),
 
     isSkippable(text) {
       const compact = normalizeFact(text);
@@ -100,11 +102,11 @@ export function createTextPolicy({
 
     classifyCategory(text) {
       const clean = String(text ?? "").trim();
-      if (!clean) return "general";
+      if (!clean) return DEFAULT_CATEGORY;
       for (const [category, pattern] of categoryEntries) {
         if (pattern.test(clean)) return category;
       }
-      return "general";
+      return DEFAULT_CATEGORY;
     },
   };
 }

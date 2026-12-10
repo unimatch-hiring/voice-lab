@@ -5,13 +5,18 @@ import { pathToFileURL } from "node:url";
 import { createWorkerLlmClient } from "./llm.mjs";
 import { createMemoryService } from "./memoryService.mjs";
 import { createSqliteFactStore } from "./store.mjs";
-import { createErrorReporter, createTelemetrySink } from "./telemetry.mjs";
+import { createErrorReporter, createTelemetrySink, ERROR_CODES, MEMORY_OPS } from "./telemetry.mjs";
 
 const DEFAULT_PORT = 8788;
 const DEFAULT_HOST = "127.0.0.1";
 const MAX_BODY_BYTES = 32_768;
 const LOCAL_ORIGIN_RE = /^http:\/\/(?:localhost|127\.0\.0\.1)(?::\d{1,5})?$/;
 const DEFAULT_PUBLIC_ORIGINS = ["https://unimatch-hiring.github.io"];
+const STATUS_DEFAULT_ERROR_CODE = new Map([
+  [400, ERROR_CODES.INVALID_JSON],
+  [413, ERROR_CODES.PAYLOAD_TOO_LARGE],
+  [503, ERROR_CODES.STORAGE_UNAVAILABLE],
+]);
 
 function parseAllowedOrigins(raw) {
   if (!raw) return DEFAULT_PUBLIC_ORIGINS;
@@ -41,7 +46,7 @@ function readJsonBody(req) {
       if (size > MAX_BODY_BYTES) {
         if (!tooLarge) {
           tooLarge = true;
-          reject(Object.assign(new Error("payload too large"), { statusCode: 413, errorCode: "payload_too_large" }));
+          reject(Object.assign(new Error("payload too large"), { statusCode: 413, errorCode: ERROR_CODES.PAYLOAD_TOO_LARGE }));
         }
         return;
       }
@@ -57,12 +62,12 @@ function readJsonBody(req) {
       try {
         const parsed = JSON.parse(raw);
         if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-          reject(Object.assign(new Error("body must be a JSON object"), { statusCode: 400, errorCode: "invalid_json" }));
+          reject(Object.assign(new Error("body must be a JSON object"), { statusCode: 400, errorCode: ERROR_CODES.INVALID_JSON }));
           return;
         }
         resolve(parsed);
       } catch {
-        reject(Object.assign(new Error("invalid JSON body"), { statusCode: 400, errorCode: "invalid_json" }));
+        reject(Object.assign(new Error("invalid JSON body"), { statusCode: 400, errorCode: ERROR_CODES.INVALID_JSON }));
       }
     });
     req.on("error", (err) => {
@@ -78,7 +83,7 @@ async function callStorage(fn) {
     if (typeof err?.statusCode === "number") throw err;
     throw Object.assign(new Error("storage unavailable"), {
       statusCode: 503,
-      errorCode: "storage_unavailable",
+      errorCode: ERROR_CODES.STORAGE_UNAVAILABLE,
     });
   }
 }
@@ -100,7 +105,7 @@ export function createMemoryServer({
     const startedAt = performance.now();
     const requestId = randomUUID();
     const cors = resolveCorsHeaders(req, allowedOrigins);
-    let currentOp = "unknown";
+    let currentOp = MEMORY_OPS.UNKNOWN;
     let telemetryRecorded = false;
 
     const record = (op, status, counts = {}) => {
@@ -132,24 +137,24 @@ export function createMemoryServer({
     };
 
     if (cors === null) {
-      currentOp = "cors_rejected";
-      sendJson(403, { error: "origin not allowed" }, { op: "cors_rejected" });
+      currentOp = MEMORY_OPS.CORS_REJECTED;
+      sendJson(403, { error: "origin not allowed" }, { op: MEMORY_OPS.CORS_REJECTED });
       return;
     }
     if (req.method === "OPTIONS") {
-      currentOp = "options";
+      currentOp = MEMORY_OPS.OPTIONS;
       res.writeHead(204, cors);
       res.end();
-      record("options", 204);
+      record(MEMORY_OPS.OPTIONS, 204);
       return;
     }
 
     try {
       const pathname = new URL(req.url ?? "/", "http://127.0.0.1").pathname;
-      currentOp = "not_found";
+      currentOp = MEMORY_OPS.NOT_FOUND;
 
       if (req.method === "GET" && pathname === "/api/health") {
-        currentOp = "health";
+        currentOp = MEMORY_OPS.HEALTH;
         let healthy = false;
         try {
           healthy = (await service.checkHealth()) !== false;
@@ -157,76 +162,76 @@ export function createMemoryServer({
           healthy = false;
         }
         if (!healthy) {
-          errorReporter.reportError({ requestId, op: "health", status: 503, code: "storage_unavailable" });
-          sendJson(503, { ok: false, storage: "sqlite" }, { op: "health" });
+          errorReporter.reportError({ requestId, op: MEMORY_OPS.HEALTH, status: 503, code: ERROR_CODES.STORAGE_UNAVAILABLE });
+          sendJson(503, { ok: false, storage: service.storageKind }, { op: MEMORY_OPS.HEALTH });
           return;
         }
-        sendJson(200, { ok: true, storage: "sqlite" }, { op: "health" });
+        sendJson(200, { ok: true, storage: service.storageKind }, { op: MEMORY_OPS.HEALTH });
         return;
       }
 
       if (req.method === "GET" && pathname === "/api/facts") {
-        currentOp = "list_facts";
+        currentOp = MEMORY_OPS.LIST_FACTS;
         const facts = await callStorage(() => service.listFacts());
-        sendJson(200, { facts }, { op: "list_facts" });
+        sendJson(200, { facts }, { op: MEMORY_OPS.LIST_FACTS });
         return;
       }
 
       if (req.method === "DELETE" && pathname === "/api/facts") {
-        currentOp = "clear_facts";
+        currentOp = MEMORY_OPS.CLEAR_FACTS;
         const result = await callStorage(() => service.clearFacts());
         sendJson(200, result, {
-          op: "clear_facts",
+          op: MEMORY_OPS.CLEAR_FACTS,
           deletedCount: result.deletedIds?.length ?? 0,
         });
         return;
       }
 
       if (req.method === "DELETE" && pathname.startsWith("/api/facts/")) {
-        currentOp = "delete_fact";
+        currentOp = MEMORY_OPS.DELETE_FACT;
         let id = "";
         try {
           id = decodeURIComponent(pathname.slice("/api/facts/".length));
         } catch {
-          fail(400, "invalid_url", "valid fact id required", "delete_fact");
+          fail(400, ERROR_CODES.INVALID_URL, "valid fact id required", MEMORY_OPS.DELETE_FACT);
           return;
         }
         if (!id || id.includes("/")) {
-          fail(400, "invalid_fact_id", "valid fact id required", "delete_fact");
+          fail(400, ERROR_CODES.INVALID_FACT_ID, "valid fact id required", MEMORY_OPS.DELETE_FACT);
           return;
         }
         const result = await callStorage(() => service.deleteFact(id));
         if (result.deletedIds.length === 0) {
-          sendJson(404, { error: "fact not found" }, { op: "delete_fact" });
+          sendJson(404, { error: "fact not found" }, { op: MEMORY_OPS.DELETE_FACT });
           return;
         }
         sendJson(200, result, {
-          op: "delete_fact",
+          op: MEMORY_OPS.DELETE_FACT,
           deletedCount: result.deletedIds?.length ?? 0,
         });
         return;
       }
 
       if (req.method === "POST" && pathname === "/api/facts/delete-batch") {
-        currentOp = "delete_batch";
+        currentOp = MEMORY_OPS.DELETE_BATCH;
         const body = await readJsonBody(req);
         if (!Array.isArray(body.ids) || body.ids.some((id) => typeof id !== "string")) {
-          fail(400, "invalid_request", "ids array required", "delete_batch");
+          fail(400, ERROR_CODES.INVALID_REQUEST, "ids array required", MEMORY_OPS.DELETE_BATCH);
           return;
         }
         const result = await callStorage(() => service.deleteBatch(body.ids));
         sendJson(200, result, {
-          op: "delete_batch",
+          op: MEMORY_OPS.DELETE_BATCH,
           deletedCount: result.deletedIds?.length ?? 0,
         });
         return;
       }
 
       if (req.method === "POST" && pathname === "/api/memory/utterance") {
-        currentOp = "utterance";
+        currentOp = MEMORY_OPS.UTTERANCE;
         const body = await readJsonBody(req);
         if (typeof body.text !== "string") {
-          fail(400, "invalid_request", "text string required", "utterance");
+          fail(400, ERROR_CODES.INVALID_REQUEST, "text string required", MEMORY_OPS.UTTERANCE);
           return;
         }
         const vibeToken = String(req.headers["x-vibe-token"] ?? "");
@@ -239,28 +244,22 @@ export function createMemoryServer({
           }),
         );
         sendJson(200, result, {
-          op: "utterance",
+          op: MEMORY_OPS.UTTERANCE,
           addedCount: result.addedFacts?.length ?? 0,
           deletedCount: result.deletedIds?.length ?? 0,
         });
         return;
       }
 
-      sendJson(404, { error: "not found" }, { op: "not_found" });
+      sendJson(404, { error: "not found" }, { op: MEMORY_OPS.NOT_FOUND });
     } catch (err) {
       const badUrl = err instanceof URIError || (err instanceof TypeError && err.code === "ERR_INVALID_URL");
       const status = badUrl ? 400 : typeof err?.statusCode === "number" ? err.statusCode : 500;
       const code = badUrl
-        ? "invalid_url"
+        ? ERROR_CODES.INVALID_URL
         : typeof err?.errorCode === "string"
           ? err.errorCode
-          : status === 413
-            ? "payload_too_large"
-            : status === 400
-              ? "invalid_json"
-              : status === 503
-                ? "storage_unavailable"
-                : "internal_error";
+          : STATUS_DEFAULT_ERROR_CODE.get(status) ?? ERROR_CODES.INTERNAL_ERROR;
       const message =
         status === 503
           ? "storage unavailable"

@@ -1,34 +1,37 @@
-const ALLOWED_OPS = new Set([
-  "health",
-  "list_facts",
-  "clear_facts",
-  "delete_fact",
-  "delete_batch",
-  "utterance",
-  "cors_rejected",
-  "not_found",
-  "options",
-  "unknown",
-]);
+export const MEMORY_OPS = Object.freeze({
+  HEALTH: "health",
+  LIST_FACTS: "list_facts",
+  CLEAR_FACTS: "clear_facts",
+  DELETE_FACT: "delete_fact",
+  DELETE_BATCH: "delete_batch",
+  UTTERANCE: "utterance",
+  CORS_REJECTED: "cors_rejected",
+  NOT_FOUND: "not_found",
+  OPTIONS: "options",
+  UNKNOWN: "unknown",
+});
 
-const ALLOWED_ERROR_CODES = new Set([
-  "invalid_json",
-  "invalid_request",
-  "invalid_url",
-  "invalid_fact_id",
-  "payload_too_large",
-  "storage_unavailable",
-  "internal_error",
-]);
+export const ERROR_CODES = Object.freeze({
+  INVALID_JSON: "invalid_json",
+  INVALID_REQUEST: "invalid_request",
+  INVALID_URL: "invalid_url",
+  INVALID_FACT_ID: "invalid_fact_id",
+  PAYLOAD_TOO_LARGE: "payload_too_large",
+  STORAGE_UNAVAILABLE: "storage_unavailable",
+  INTERNAL_ERROR: "internal_error",
+});
+
+const ALLOWED_OPS = new Set(Object.values(MEMORY_OPS));
+const ALLOWED_ERROR_CODES = new Set(Object.values(ERROR_CODES));
 
 const SAFE_REQUEST_ID_RE = /^[A-Za-z0-9-]{1,64}$/;
 
 function sanitizeRequestId(value) {
-  return typeof value === "string" && SAFE_REQUEST_ID_RE.test(value) ? value : "unknown";
+  return typeof value === "string" && SAFE_REQUEST_ID_RE.test(value) ? value : MEMORY_OPS.UNKNOWN;
 }
 
 function sanitizeOp(value) {
-  return typeof value === "string" && ALLOWED_OPS.has(value) ? value : "unknown";
+  return typeof value === "string" && ALLOWED_OPS.has(value) ? value : MEMORY_OPS.UNKNOWN;
 }
 
 function sanitizeStatus(value) {
@@ -44,7 +47,7 @@ function sanitizeCount(value) {
 }
 
 function sanitizeErrorCode(value) {
-  return typeof value === "string" && ALLOWED_ERROR_CODES.has(value) ? value : "internal_error";
+  return typeof value === "string" && ALLOWED_ERROR_CODES.has(value) ? value : ERROR_CODES.INTERNAL_ERROR;
 }
 
 /**

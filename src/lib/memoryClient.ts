@@ -82,10 +82,9 @@ export function createMemoryClient(
         const data = (await response.json().catch(() => null)) as
           | { ok?: unknown; storage?: unknown }
           | null;
-        return {
-          ok: false,
-          storage: typeof data?.storage === "string" ? data.storage : "sqlite",
-        };
+        return typeof data?.storage === "string"
+          ? { ok: false, storage: data.storage }
+          : { ok: false };
       }
       if (!response.ok) throw new MemoryClientError("/api/health", response.status);
       const data = (await response.json()) as { ok?: unknown; storage?: unknown };

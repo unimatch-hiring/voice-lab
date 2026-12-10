@@ -1,14 +1,18 @@
+import { FACT_CATEGORIES } from "./textPolicy.mjs";
+
 const DEFAULT_WORKER_URL = "https://voice-lab-token-minter.shupilkin.workers.dev";
 const DEFAULT_MODEL = "openai/gpt-4o-mini";
 const DEFAULT_TIMEOUT_MS = 10_000;
 const MAX_COMPLETION_TOKENS = 300;
+const CATEGORY_UNION = FACT_CATEGORIES.map((c) => JSON.stringify(c)).join("|");
+const CATEGORY_LIST = JSON.stringify(FACT_CATEGORIES);
 
 const SYSTEM_INSTRUCTIONS = `You maintain a child's memory bullets for a friendly voice assistant.
 Given existing stored facts (each with id and text) and one new child utterance, return STRICT JSON ONLY:
-{"add": [{"text": string, "category": "pets"|"hobbies"|"family"|"favorites"|"general"}], "deleteIds": string[], "deleteAmbiguous": string[]}
+{"add": [{"text": string, "category": ${CATEGORY_UNION}}], "deleteIds": string[], "deleteAmbiguous": string[]}
 
 Rules:
-1. "add": extract concise third-person facts the child explicitly shared about themselves (e.g. "Name is Leo", "Has a dog named Max", "Likes drawing dinosaurs") and assign each fact's "category" strictly from ["pets", "hobbies", "family", "favorites", "general"] regardless of input language.
+1. "add": extract concise third-person facts the child explicitly shared about themselves (e.g. "Name is Leo", "Has a dog named Max", "Likes drawing dinosaurs") and assign each fact's "category" strictly from ${CATEGORY_LIST} regardless of input language.
    NEVER extract duplicates of existing facts.
    NEVER extract sensitive PII: home/street address, phone number, email, school name, or full surname.
 2. "deleteIds": ONLY when the child asks to forget/delete a specific fact and exactly one existing fact clearly matches, return its exact id.

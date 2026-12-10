@@ -1,6 +1,14 @@
-import { createTextPolicy, FACT_CATEGORIES } from "./textPolicy.mjs";
+import { createTextPolicy, DEFAULT_CATEGORY, FACT_CATEGORIES } from "./textPolicy.mjs";
 
 export { FACT_CATEGORIES };
+
+export const UTTERANCE_STATUS = Object.freeze({
+  UPDATED: "updated",
+  DELETED: "deleted",
+  AMBIGUOUS: "ambiguous",
+  NOOP: "noop",
+  LLM_UNAVAILABLE: "llm_unavailable",
+});
 
 const defaultTextPolicy = createTextPolicy();
 
@@ -25,8 +33,11 @@ function extractCandidateFact(item) {
  */
 export function createMemoryService({ store, llm, textPolicy = createTextPolicy() }) {
   const getEpoch = async () => (typeof store.erasureEpoch === "function" ? await store.erasureEpoch() : 0);
+  const storageKind = typeof store?.storageKind === "string" && store.storageKind.trim() ? store.storageKind : "unknown";
 
   return {
+    storageKind,
+
     async checkHealth() {
       if (typeof store.ping === "function") {
         return await store.ping();
@@ -66,7 +77,7 @@ export function createMemoryService({ store, llm, textPolicy = createTextPolicy(
         if (confirmed) {
           const { deletedIds, facts } = await store.deleteIds(validPending);
           return {
-            status: deletedIds.length > 0 ? "deleted" : "noop",
+            status: deletedIds.length > 0 ? UTTERANCE_STATUS.DELETED : UTTERANCE_STATUS.NOOP,
             deletedIds,
             addedFacts: [],
             ambiguousCandidates: [],
@@ -74,12 +85,12 @@ export function createMemoryService({ store, llm, textPolicy = createTextPolicy(
           };
         }
         if (confirmPending === false || textPolicy.isExactNegative(cleanText)) {
-          return { status: "noop", deletedIds: [], addedFacts: [], ambiguousCandidates: [], facts: existingFacts };
+          return { status: UTTERANCE_STATUS.NOOP, deletedIds: [], addedFacts: [], ambiguousCandidates: [], facts: existingFacts };
         }
       }
 
       if (textPolicy.isSkippable(cleanText)) {
-        return { status: "noop", deletedIds: [], addedFacts: [], ambiguousCandidates: [], facts: existingFacts };
+        return { status: UTTERANCE_STATUS.NOOP, deletedIds: [], addedFacts: [], ambiguousCandidates: [], facts: existingFacts };
       }
 
       const analysis = await llm.analyzeUtterance({
@@ -94,11 +105,11 @@ export function createMemoryService({ store, llm, textPolicy = createTextPolicy(
       const latestById = new Map(latestFacts.map((f) => [f.id, f]));
 
       if (!analysis?.ok) {
-        return { status: "llm_unavailable", deletedIds: [], addedFacts: [], ambiguousCandidates: [], facts: latestFacts };
+        return { status: UTTERANCE_STATUS.LLM_UNAVAILABLE, deletedIds: [], addedFacts: [], ambiguousCandidates: [], facts: latestFacts };
       }
 
       if (epochAfter !== epochBefore) {
-        return { status: "noop", deletedIds: [], addedFacts: [], ambiguousCandidates: [], facts: latestFacts };
+        return { status: UTTERANCE_STATUS.NOOP, deletedIds: [], addedFacts: [], ambiguousCandidates: [], facts: latestFacts };
       }
 
       const validDeleteIds = [...new Set(Array.isArray(analysis.deleteIds) ? analysis.deleteIds : [])].filter((id) =>
@@ -112,7 +123,7 @@ export function createMemoryService({ store, llm, textPolicy = createTextPolicy(
         const candidateIds = validAmbiguous.length > 0 ? validAmbiguous : validDeleteIds;
         const ambiguousCandidates = candidateIds.map((id) => latestById.get(id)).filter(Boolean);
         return {
-          status: "ambiguous",
+          status: UTTERANCE_STATUS.AMBIGUOUS,
           deletedIds: [],
           addedFacts: [],
           ambiguousCandidates,
@@ -123,7 +134,7 @@ export function createMemoryService({ store, llm, textPolicy = createTextPolicy(
       if (validDeleteIds.length >= 1) {
         const { deletedIds, facts } = await store.deleteIds(validDeleteIds);
         return {
-          status: deletedIds.length > 0 ? "deleted" : "noop",
+          status: deletedIds.length > 0 ? UTTERANCE_STATUS.DELETED : UTTERANCE_STATUS.NOOP,
           deletedIds,
           addedFacts: [],
           ambiguousCandidates: [],
@@ -138,16 +149,16 @@ export function createMemoryService({ store, llm, textPolicy = createTextPolicy(
         const normalizedText = textPolicy.normalizeFact(candidate.text);
         const llmCategory = textPolicy.normalizeCategory(candidate.category);
         const category =
-          llmCategory && llmCategory !== "general" ? llmCategory : textPolicy.classifyCategory(normalizedText);
+          llmCategory && llmCategory !== DEFAULT_CATEGORY ? llmCategory : textPolicy.classifyCategory(normalizedText);
         safeAdditions.push({ text: normalizedText, category });
       }
       if (safeAdditions.length === 0) {
-        return { status: "noop", deletedIds: [], addedFacts: [], ambiguousCandidates: [], facts: latestFacts };
+        return { status: UTTERANCE_STATUS.NOOP, deletedIds: [], addedFacts: [], ambiguousCandidates: [], facts: latestFacts };
       }
 
       const { addedFacts, facts } = await store.addMany(safeAdditions);
       return {
-        status: addedFacts.length > 0 ? "updated" : "noop",
+        status: addedFacts.length > 0 ? UTTERANCE_STATUS.UPDATED : UTTERANCE_STATUS.NOOP,
         deletedIds: [],
         addedFacts,
         ambiguousCandidates: [],
