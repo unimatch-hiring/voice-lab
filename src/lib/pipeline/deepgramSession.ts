@@ -125,6 +125,10 @@ export class DeepgramSession implements VoiceSession {
     });
   }
 
+  notifyContext(text: string): void {
+    if (this.running) void this.injectAgentMessage(text, "queue").catch(() => undefined);
+  }
+
   async stop(): Promise<void> {
     const wasRunning = this.running;
     this.stopping = true;

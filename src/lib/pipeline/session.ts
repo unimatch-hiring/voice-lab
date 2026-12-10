@@ -24,6 +24,8 @@ export interface VoiceSession {
   readonly isRunning: boolean;
   /** The spectrum of the audio playing right now, or null when nothing is. */
   mouthSpectrum(): Uint8Array | null;
+  /** Push an ephemeral instruction/context note into an active session without reconnecting. */
+  notifyContext?(text: string): void;
   start(): Promise<void>;
   stop(): Promise<void>;
 }

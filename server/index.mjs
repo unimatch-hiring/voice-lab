@@ -9,7 +9,7 @@ const DEFAULT_PORT = 8788;
 const DEFAULT_HOST = "127.0.0.1";
 const MAX_BODY_BYTES = 32_768;
 const LOCAL_ORIGIN_RE = /^http:\/\/(?:localhost|127\.0\.0\.1)(?::\d{1,5})?$/;
-const DEFAULT_PUBLIC_ORIGINS = ["https://unimatch-hiring.github.io", "https://unimatch-screening.github.io"];
+const DEFAULT_PUBLIC_ORIGINS = ["https://unimatch-hiring.github.io"];
 
 function parseAllowedOrigins(raw) {
   if (!raw) return DEFAULT_PUBLIC_ORIGINS;
@@ -77,6 +77,7 @@ export function createMemoryServer({
   return http.createServer(async (req, res) => {
     const cors = resolveCorsHeaders(req, allowedOrigins);
     const sendJson = (status, body) => {
+      if (res.headersSent) return;
       res.writeHead(status, {
         "content-type": "application/json; charset=utf-8",
         ...(cors ?? {}),
@@ -94,9 +95,11 @@ export function createMemoryServer({
       return;
     }
 
-    const pathname = new URL(req.url ?? "/", "http://127.0.0.1").pathname;
+    let pathname = "/";
 
     try {
+      pathname = new URL(req.url ?? "/", "http://127.0.0.1").pathname;
+
       if (req.method === "GET" && pathname === "/api/health") {
         sendJson(200, { ok: true });
         return;
@@ -115,7 +118,13 @@ export function createMemoryServer({
       }
 
       if (req.method === "DELETE" && pathname.startsWith("/api/facts/")) {
-        const id = decodeURIComponent(pathname.slice("/api/facts/".length));
+        let id = "";
+        try {
+          id = decodeURIComponent(pathname.slice("/api/facts/".length));
+        } catch {
+          sendJson(400, { error: "valid fact id required" });
+          return;
+        }
         if (!id || id.includes("/")) {
           sendJson(400, { error: "valid fact id required" });
           return;
@@ -159,7 +168,8 @@ export function createMemoryServer({
 
       sendJson(404, { error: "not found" });
     } catch (err) {
-      const status = typeof err?.statusCode === "number" ? err.statusCode : 500;
+      const badUrl = err instanceof URIError || (err instanceof TypeError && err.code === "ERR_INVALID_URL");
+      const status = badUrl ? 400 : typeof err?.statusCode === "number" ? err.statusCode : 500;
       const message = status >= 500 ? "internal error" : err.message;
       console.error(JSON.stringify({ event: "memory_server_error", status, path: pathname }));
       sendJson(status, { error: message });
@@ -173,8 +183,8 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
   const dataDir = path.resolve(process.env.MEMORY_DATA_DIR ?? path.join(process.cwd(), "server", "data"));
   const store = createFileFactStore(path.join(dataDir, "facts.json"));
   const llm = createWorkerLlmClient({
-    workerUrl: process.env.WORKER_URL ?? process.env.VITE_WORKER_URL,
-    defaultToken: process.env.VIBE_TOKEN ?? process.env.VITE_VIBE_TOKEN ?? "",
+    workerUrl: process.env.WORKER_URL || process.env.VITE_WORKER_URL || undefined,
+    defaultToken: process.env.VIBE_TOKEN || process.env.VITE_VIBE_TOKEN || "",
   });
   const server = createMemoryServer({
     store,

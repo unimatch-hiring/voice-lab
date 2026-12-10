@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
 const DEFAULT_MAX_FACTS = 50;
@@ -33,10 +33,19 @@ export function createFileFactStore(filePath, { maxFacts = DEFAULT_MAX_FACTS } =
   };
 
   const writeAll = (facts) => {
-    mkdirSync(path.dirname(filePath), { recursive: true });
+    mkdirSync(path.dirname(filePath), { recursive: true, mode: 0o700 });
     const tmp = `${filePath}.${process.pid}.${randomUUID().slice(0, 8)}.tmp`;
-    writeFileSync(tmp, JSON.stringify({ facts }, null, 2) + "\n", "utf8");
-    renameSync(tmp, filePath);
+    writeFileSync(tmp, JSON.stringify({ facts }, null, 2) + "\n", { encoding: "utf8", mode: 0o600 });
+    try {
+      renameSync(tmp, filePath);
+    } catch (err) {
+      try {
+        unlinkSync(tmp);
+      } catch {
+        // Best-effort cleanup of temp file if atomic rename failed.
+      }
+      throw err;
+    }
   };
 
   const enqueue = (task) => {
@@ -92,8 +101,13 @@ export function createFileFactStore(filePath, { maxFacts = DEFAULT_MAX_FACTS } =
 
     clear() {
       return enqueue(() => {
-        const current = readAll();
-        const deletedIds = current.map((f) => f.id);
+        let deletedIds = [];
+        try {
+          deletedIds = readAll().map((f) => f.id);
+        } catch {
+          // Legal hard-delete must still wipe disk storage even if facts.json was corrupted.
+          deletedIds = [];
+        }
         if (deletedIds.length > 0 || existsSync(filePath)) writeAll([]);
         return { deletedIds, facts: [] };
       });

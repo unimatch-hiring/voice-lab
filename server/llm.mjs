@@ -13,7 +13,8 @@ Rules:
    NEVER extract sensitive PII: home/street address, phone number, email, school name, or full surname.
 2. "deleteIds": ONLY when the child asks to forget/delete a specific fact and exactly one existing fact clearly matches, return its exact id.
 3. "deleteAmbiguous": when the child expresses a delete/forget intent that matches multiple existing facts OR is unclear/broad, return the matching candidate ids here and leave "deleteIds" empty.
-4. Never include commentary or markdown fences; output valid JSON only.`;
+4. When "pendingDeleteIds" is provided (previously ambiguous candidates) and the child clarifies which candidate(s) to forget vs keep (e.g. "just the dinosaurs, not robots"), put ONLY the selected candidate id(s) into "deleteIds".
+5. Never include commentary or markdown fences; output valid JSON only.`;
 
 function extractJsonObject(raw) {
   const trimmed = String(raw ?? "").trim();
@@ -48,10 +49,10 @@ export function createWorkerLlmClient({
   timeoutMs = DEFAULT_TIMEOUT_MS,
   fetchImpl = fetch,
 } = {}) {
-  const baseUrl = String(workerUrl).replace(/\/+$/, "");
+  const baseUrl = String(workerUrl || DEFAULT_WORKER_URL).replace(/\/+$/, "");
 
   return {
-    async analyzeUtterance({ text, existingFacts, vibeToken }) {
+    async analyzeUtterance({ text, existingFacts, pendingDeleteIds = [], vibeToken }) {
       const token = String(vibeToken || defaultToken || "").trim();
       if (!token) {
         return { ok: false, reason: "missing_token", add: [], deleteIds: [], deleteAmbiguous: [] };
@@ -79,7 +80,13 @@ export function createWorkerLlmClient({
               { role: "system", content: SYSTEM_INSTRUCTIONS },
               {
                 role: "user",
-                content: JSON.stringify({ existingFacts: payloadFacts, utterance: text }),
+                content: JSON.stringify({
+                  existingFacts: payloadFacts,
+                  ...(Array.isArray(pendingDeleteIds) && pendingDeleteIds.length > 0
+                    ? { pendingDeleteIds }
+                    : {}),
+                  utterance: text,
+                }),
               },
             ],
           }),

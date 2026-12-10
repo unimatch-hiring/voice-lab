@@ -119,13 +119,21 @@ export function App() {
   /** The engine the last start attempt used, so its failure is worded for that engine. */
   const engineRef = useRef<Engine>("elevenlabs");
   const reconnectingRef = useRef(false);
+  const queuedReconnectFactsRef = useRef<ChildFact[] | null>(null);
   const reconnectFactsRef = useRef<((nextFacts: ChildFact[]) => void) | null>(null);
 
   const memory = useMemorySync({
     bus,
     memoryUrl: config.memoryUrl,
     vibeToken: config.vibeToken,
+    enabled: tokenReady,
     onFactsDeleted: (nextFacts) => reconnectFactsRef.current?.(nextFacts),
+    onAmbiguousDelete: (candidates) => {
+      const items = candidates.map((c) => `"${c.text}"`).join(" or ");
+      sessionRef.current?.notifyContext?.(
+        `The child asked to forget something matching ${items}. Ask warmly which listed fact to erase permanently, or ask them to say yes to erase those listed.`,
+      );
+    },
   });
 
   const sessionDeps = useMemo((): SessionDeps => {
@@ -201,22 +209,39 @@ export function App() {
   );
 
   reconnectFactsRef.current = (nextFacts: ChildFact[]) => {
+    if (startingRef.current) {
+      queuedReconnectFactsRef.current = nextFacts;
+      return;
+    }
     const active = sessionRef.current;
-    if (!active?.isRunning || startingRef.current) return;
+    if (!active?.isRunning) return;
     void (async () => {
       startingRef.current = true;
-      reconnectingRef.current = true;
-      generationRef.current += 1;
+      setStarting(true);
+      queuedReconnectFactsRef.current = nextFacts;
       try {
-        await active.stop();
-        if (!mountedRef.current) return;
-        await startWithFacts(nextFacts);
+        while (queuedReconnectFactsRef.current && mountedRef.current) {
+          const factsToApply = queuedReconnectFactsRef.current;
+          queuedReconnectFactsRef.current = null;
+          const cur = sessionRef.current;
+          if (!cur?.isRunning) break;
+          generationRef.current += 1;
+          reconnectingRef.current = true;
+          try {
+            await cur.stop();
+          } finally {
+            reconnectingRef.current = false;
+          }
+          if (!mountedRef.current) break;
+          await startWithFacts(factsToApply);
+        }
       } catch (e) {
         setError(startFailureMessage(e, engineRef.current));
         setTalking(false);
       } finally {
         reconnectingRef.current = false;
         startingRef.current = false;
+        setStarting(false);
       }
     })();
   };
@@ -240,7 +265,9 @@ export function App() {
         setSavedAs(null);
         recorder.start();
       }
-      await startWithFacts(memory.factsRef.current);
+      const freshFacts = await memory.refresh();
+      if (!mountedRef.current) return;
+      await startWithFacts(freshFacts ?? memory.factsRef.current);
     } catch (e) {
       setError(startFailureMessage(e, engineRef.current));
       setTalking(false);

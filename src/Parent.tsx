@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { loadConfig } from "./lib/config";
-import { createMemoryClient, type MemoryClient } from "./lib/memoryClient";
+import { createMemoryClient, MemoryClientError, type MemoryClient } from "./lib/memoryClient";
 import type { ChildFact } from "./lib/types";
 import "./scene/tokens.css";
 import "./admin.css";
@@ -66,7 +66,19 @@ export function Parent({ client: providedClient }: ParentProps) {
       setOffline(false);
       setSelected((prev) => new Set([...prev].filter((id) => res.facts.some((f) => f.id === id))));
       setConfirmClear(false);
-    } catch {
+    } catch (err) {
+      if (err instanceof MemoryClientError && err.status === 404) {
+        try {
+          const latest = await client.listFacts();
+          setFacts(latest);
+          setOffline(false);
+          setSelected((prev) => new Set([...prev].filter((id) => latest.some((f) => f.id === id))));
+          setConfirmClear(false);
+          return;
+        } catch {
+          setOffline(true);
+        }
+      }
       setError("Delete request failed. Please verify the memory server is running and retry.");
     } finally {
       setBusy(false);
@@ -104,9 +116,13 @@ export function Parent({ client: providedClient }: ParentProps) {
         </div>
       )}
 
-      <section className="panel parent-card">
+      <section className="parent-card">
         {loading ? (
           <p className="parent-muted">Loading stored child facts…</p>
+        ) : offline && facts.length === 0 ? (
+          <p className="parent-muted">
+            Stored facts could not be loaded while the memory server is offline.
+          </p>
         ) : facts.length === 0 ? (
           <p className="parent-muted">No stored facts about the child.</p>
         ) : (

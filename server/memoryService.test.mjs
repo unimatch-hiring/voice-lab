@@ -43,9 +43,13 @@ describe("memoryService domain rules", () => {
             ok: true,
             add: [
               "Name is Leo",
-              "Lives at 123 Maple Street",
-              "Phone number 555-123-4567",
-              "Goes to Lincoln Elementary School",
+              "Name is Leo Petrov",
+              "Lives at 123 North Maple Street",
+              "Lives at 42 Oak Way",
+              "Phone number +1 555-123-4567",
+              "Goes to Oakwood School",
+              "Attends St. Mary's Academy",
+              "Likes school",
               "Loves drawing dinosaurs",
             ],
             deleteIds: [],
@@ -57,9 +61,13 @@ describe("memoryService domain rules", () => {
 
     const res = await service.processUtterance({ text: "My name is Leo and I love drawing dinosaurs" });
     expect(res.status).toBe("updated");
-    expect(res.addedFacts.map((f) => f.text)).toEqual(["Name is Leo", "Loves drawing dinosaurs"]);
+    expect(res.addedFacts.map((f) => f.text)).toEqual([
+      "Name is Leo",
+      "Likes school",
+      "Loves drawing dinosaurs",
+    ]);
     const onDisk = JSON.parse(readFileSync(file, "utf8"));
-    expect(onDisk.facts).toHaveLength(2);
+    expect(onDisk.facts).toHaveLength(3);
   });
 
   test("exact single voice delete erases physically; ambiguous multi-match waits for confirmation", async () => {
@@ -116,5 +124,77 @@ describe("memoryService domain rules", () => {
     const res = await service.processUtterance({ text: "I also like space rockets" });
     expect(res.status).toBe("llm_unavailable");
     expect(res.facts).toHaveLength(1);
+  });
+
+  test("positive yes confirms ambiguous delete while casual okay/partial negation avoids bulk wipe", async () => {
+    const file = makeTempFile();
+    const store = createFileFactStore(file);
+    const { addedFacts } = await store.addMany(["Likes drawing robots", "Likes drawing dinosaurs"]);
+    const [robots, dinos] = addedFacts;
+
+    const llmCalls = [];
+    const service = createMemoryService({
+      store,
+      llm: {
+        async analyzeUtterance(input) {
+          llmCalls.push(input);
+          if (/robots/i.test(input.text) && /dinosaurs/i.test(input.text) && /not\s+the\s+robots/i.test(input.text)) {
+            return { ok: true, add: [], deleteIds: [dinos.id], deleteAmbiguous: [] };
+          }
+          return { ok: true, add: [], deleteIds: [], deleteAmbiguous: [] };
+        },
+      },
+    });
+
+    // Casual sentence containing "okay" must not wipe ambiguous candidates.
+    const casual = await service.processUtterance({
+      text: "Okay, tell me a story about space",
+      pendingDeleteIds: [robots.id, dinos.id],
+    });
+    expect(casual.status).toBe("noop");
+    expect(await store.list()).toHaveLength(2);
+    expect(llmCalls).toHaveLength(1);
+
+    // Partial disambiguation "Delete the dinosaurs one, not the robots one" forwards pendingDeleteIds to LLM.
+    const partial = await service.processUtterance({
+      text: "Delete the dinosaurs one, not the robots one",
+      pendingDeleteIds: [robots.id, dinos.id],
+    });
+    expect(llmCalls[1].pendingDeleteIds).toEqual([robots.id, dinos.id]);
+    expect(partial.status).toBe("deleted");
+    expect(partial.deletedIds).toEqual([dinos.id]);
+    expect((await store.list()).map((f) => f.id)).toEqual([robots.id]);
+
+    // Explicit affirmative "yes" deletes remaining pending candidate(s).
+    const confirmed = await service.processUtterance({
+      text: "yes",
+      pendingDeleteIds: [robots.id],
+    });
+    expect(confirmed.status).toBe("deleted");
+    expect(confirmed.deletedIds).toEqual([robots.id]);
+    expect(await store.list()).toEqual([]);
+  });
+
+  test("never resurrects a fact deleted via ?parent while LLM extraction is in flight", async () => {
+    const file = makeTempFile();
+    const store = createFileFactStore(file);
+    const { addedFacts } = await store.addMany(["Name is Leo"]);
+    const [leo] = addedFacts;
+
+    const service = createMemoryService({
+      store,
+      llm: {
+        async analyzeUtterance() {
+          // Simulate concurrent parent deletion during in-flight LLM call.
+          await store.deleteIds([leo.id]);
+          return { ok: true, add: [], deleteIds: [], deleteAmbiguous: [] };
+        },
+      },
+    });
+
+    const res = await service.processUtterance({ text: "Today was fun" });
+    expect(res.status).toBe("noop");
+    expect(res.facts).toEqual([]);
+    expect(await store.list()).toEqual([]);
   });
 });

@@ -12,16 +12,23 @@ export interface UseMemorySyncOptions {
   bus: EventBus;
   memoryUrl: string;
   vibeToken: string;
+  enabled?: boolean;
   client?: MemoryClient;
   onFactsDeleted?: (nextFacts: ChildFact[]) => void;
+  onAmbiguousDelete?: (candidates: ChildFact[]) => void;
 }
+
+const INFO_TOAST_MS = 5_000;
+const CONFIRM_TOAST_MS = 15_000;
 
 export function useMemorySync({
   bus,
   memoryUrl,
   vibeToken,
+  enabled = true,
   client: providedClient,
   onFactsDeleted,
+  onAmbiguousDelete,
 }: UseMemorySyncOptions) {
   const client = useMemo(
     () => providedClient ?? createMemoryClient({ memoryUrl, vibeToken }),
@@ -32,25 +39,40 @@ export function useMemorySync({
   const [memoryOffline, setMemoryOffline] = useState(false);
   const [toast, setToast] = useState<MemoryToast | null>(null);
   const pendingDeleteRef = useRef<string[]>([]);
+  const queueRef = useRef<Promise<void>>(Promise.resolve());
+  const mountedRef = useRef(true);
   const onDeletedRef = useRef(onFactsDeleted);
   onDeletedRef.current = onFactsDeleted;
+  const onAmbiguousRef = useRef(onAmbiguousDelete);
+  onAmbiguousRef.current = onAmbiguousDelete;
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   const setSyncedFacts = useCallback((next: ChildFact[]) => {
     factsRef.current = next;
     setFacts(next);
   }, []);
 
-  const refresh = useCallback(async () => {
+  const refresh = useCallback(async (): Promise<ChildFact[] | null> => {
     try {
       const list = await client.listFacts();
+      if (!mountedRef.current) return list;
       setSyncedFacts(list);
       setMemoryOffline(false);
+      return list;
     } catch {
-      setMemoryOffline(true);
+      if (mountedRef.current) setMemoryOffline(true);
+      return null;
     }
   }, [client, setSyncedFacts]);
 
   useEffect(() => {
+    if (!enabled) return;
     let alive = true;
     client
       .listFacts()
@@ -65,26 +87,49 @@ export function useMemorySync({
     return () => {
       alive = false;
     };
-  }, [client, setSyncedFacts]);
+  }, [client, enabled, setSyncedFacts]);
+
+  useEffect(() => {
+    if (!enabled || typeof window === "undefined") return;
+    const onPageShow = (e: PageTransitionEvent) => {
+      if (e.persisted) void refresh();
+    };
+    const onVisibility = () => {
+      if (document.visibilityState === "visible") void refresh();
+    };
+    window.addEventListener("pageshow", onPageShow);
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      window.removeEventListener("pageshow", onPageShow);
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
+  }, [enabled, refresh]);
 
   useEffect(() => {
     if (!toast) return;
-    const id = setTimeout(() => setToast(null), 5000);
+    const ttl = toast.kind === "confirm" ? CONFIRM_TOAST_MS : INFO_TOAST_MS;
+    const id = setTimeout(() => {
+      if (toast.kind === "confirm") pendingDeleteRef.current = [];
+      setToast(null);
+    }, ttl);
     return () => clearTimeout(id);
   }, [toast]);
 
   useEffect(() => {
-    return bus.on((event) => {
+    let active = true;
+    const off = bus.on((event) => {
       if (event.type !== "stt-result") return;
       const text = event.result.text.trim();
       if (!text) return;
 
-      void client
-        .submitUtterance({
-          text,
-          pendingDeleteIds: pendingDeleteRef.current,
-        })
-        .then((res) => {
+      const task = async () => {
+        if (!active) return;
+        try {
+          const res = await client.submitUtterance({
+            text,
+            pendingDeleteIds: pendingDeleteRef.current,
+          });
+          if (!active) return;
           setMemoryOffline(false);
           setSyncedFacts(res.facts);
 
@@ -108,14 +153,23 @@ export function useMemorySync({
               kind: "confirm",
               message: `Did you mean to forget ${names}? Say yes to confirm.`,
             });
-          } else if (res.status === "noop") {
+            onAmbiguousRef.current?.(res.ambiguousCandidates);
+          } else {
             pendingDeleteRef.current = [];
           }
-        })
-        .catch(() => {
-          setMemoryOffline(true);
-        });
+        } catch {
+          if (active) setMemoryOffline(true);
+        }
+      };
+
+      const queued = queueRef.current.then(task, task);
+      queueRef.current = queued;
     });
+
+    return () => {
+      active = false;
+      off();
+    };
   }, [bus, client, setSyncedFacts]);
 
   return { facts, factsRef, memoryOffline, toast, refresh };

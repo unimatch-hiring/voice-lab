@@ -90,6 +90,7 @@ function resolveRelativeImport(fromRel: string, spec: string, knownFiles: Set<st
 const ALL_PROD_FILES = [
   ...listFiles("src", /\.[jt]sx?$/),
   ...listFiles("worker", /\.[cm]?js$/),
+  ...listFiles("server", /\.[cm]?js$/),
 ].filter((f) => !isTestOrDecl(f));
 
 describe("ATL invariants", () => {

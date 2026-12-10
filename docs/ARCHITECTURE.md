@@ -25,7 +25,7 @@ server/index.mjs (:8788 HTTP) ─▶ server/memoryService.mjs (Domain) ─┬─
 | Step / Dependency | Timeout / Retry | Failure Mode (Fail-Closed vs. Fallback) | Idempotency / Consistency |
 |---|---|---|---|
 | `src/lib/memoryClient.ts -> server/` | `12s` `AbortController` timeout | **Fail-open** for voice chat: renders non-blocking `"Memory server offline"` banner while voice conversation continues | `DELETE` & `delete-batch` are idempotent over fact IDs |
-| `server/llm.mjs -> Worker /llm/v1/chat/completions` | `10s` `AbortController` timeout | **Fail-open**: returns `{ added: [], deleteIntent: null }` on upstream 4xx/5xx/timeout without failing voice call | Strict JSON schema parser; ignores invalid LLM payloads |
+| `server/llm.mjs -> Worker /llm/v1/chat/completions` | `10s` `AbortController` timeout | **Fail-open**: returns `{ ok: false, reason, add: [], deleteIds: [], deleteAmbiguous: [] }` and `memoryService` returns `status: "llm_unavailable"` without failing voice call | Strict JSON schema parser; ignores invalid LLM payloads |
 | `server/store.mjs -> server/data/facts.json` | Sequential in-process write queue | Atomic temp-file + `renameSync` prevents partial/corrupt JSON on restart | Deduplicates normalized facts (`text.toLowerCase()`); physical hard-delete |
 
 - **Order-of-Arrival & Live Context Sync:** ElevenLabs and Deepgram apply `SYSTEM_PROMPT` once at session start (`src/lib/persona.ts`). When a fact is deleted by child voice command during an active `VoiceSession`, `App.tsx` stops the active session and automatically reconnects with the refreshed `systemPrompt` (guarded by `generationRef`), immediately removing deleted facts from the live conversation context.
@@ -46,7 +46,7 @@ server/index.mjs (:8788 HTTP) ─▶ server/memoryService.mjs (Domain) ─┬─
 | Component (Now) | Known SPOF / Bottleneck | Blast Radius | Port / Seam | Target Scale-Up (`B-009`) | Migration Trigger |
 |---|---|---|---|---|---|
 | `server/store.mjs` (`facts.json`) | Single-process write queue & local disk | Single local machine | `FactStore` port | Postgres / Cloudflare D1 | Multi-device parent access or >50 writes/s |
-| Reconnect-on-delete in `App.tsx` | 1–2s reconnect pause during active call | Active voice call only | `SessionMemorySync` handler | Provider context eviction API | Provider supports mid-session prompt mutation |
+| Reconnect-on-delete in `App.tsx` | 1–2s reconnect pause during active call | Active voice call only | `useMemorySync` handler (`onFactsDeleted` / `onAmbiguousDelete`) | Provider context eviction API | Provider supports mid-session prompt mutation |
 
 ## 7. Architecture Evolution Diagrams
 

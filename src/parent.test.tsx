@@ -1,6 +1,7 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import type { MemoryClient } from "./lib/memoryClient";
+import { MemoryClientError } from "./lib/memoryClient";
 import type { ChildFact } from "./lib/types";
 import { Parent } from "./Parent";
 
@@ -81,8 +82,30 @@ describe("Parent (?parent) memory control", () => {
 
     render(<Parent client={client} />);
     expect(await screen.findByText(/Memory server \(server\/\) is offline/i)).toBeTruthy();
+    expect(screen.queryByText(/No stored facts about the child/i)).toBeNull();
+    expect(screen.getByText(/could not be loaded while the memory server is offline/i)).toBeTruthy();
 
     fireEvent.click(screen.getByRole("button", { name: /Retry/i }));
     expect(await screen.findByText("Name is Leo")).toBeTruthy();
+  });
+
+  test("Select all toggles batch delete and 404 delete race refreshes list cleanly", async () => {
+    const { client, store } = makeClient(SAMPLE_FACTS);
+    render(<Parent client={client} />);
+    expect(await screen.findByText("Name is Leo")).toBeTruthy();
+
+    // Simulate f-1 already removed via voice, causing 404 on stale row delete.
+    store.splice(0, 1);
+    (client.deleteFact as ReturnType<typeof vi.fn>).mockRejectedValueOnce(
+      new MemoryClientError("/api/facts/f-1", 404),
+    );
+    fireEvent.click(screen.getAllByRole("button", { name: /^Delete$/ })[0]);
+    await waitFor(() => expect(screen.queryByText("Name is Leo")).toBeNull());
+    expect(screen.queryByText(/Delete request failed/i)).toBeNull();
+
+    // Select all remaining rows and batch delete.
+    fireEvent.click(screen.getByRole("checkbox", { name: /Select all/i }));
+    fireEvent.click(screen.getByRole("button", { name: /Delete selected \(2\)/i }));
+    await waitFor(() => expect(screen.getByText(/No stored facts about the child/i)).toBeTruthy());
   });
 });

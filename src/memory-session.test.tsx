@@ -13,6 +13,7 @@ interface MockSession {
   isRunning: boolean;
   start: ReturnType<typeof vi.fn>;
   stop: ReturnType<typeof vi.fn>;
+  notifyContext: ReturnType<typeof vi.fn>;
 }
 
 const sessions: MockSession[] = [];
@@ -29,6 +30,7 @@ vi.mock("./lib/pipeline/createSession", () => ({
         sess.isRunning = false;
         deps.onEnded("user");
       }),
+      notifyContext: vi.fn(),
     };
     sessions.push(sess);
     return {
@@ -36,6 +38,7 @@ vi.mock("./lib/pipeline/createSession", () => ({
         return sess.isRunning;
       },
       mouthSpectrum: () => null,
+      notifyContext: sess.notifyContext,
       start: sess.start,
       stop: sess.stop,
     };
@@ -130,5 +133,177 @@ describe("TG-2 / UC-1 / UC-3 / UC-5 Child voice memory & mid-session reconnect",
     await waitFor(() => expect(startBtn.hasAttribute("disabled")).toBe(false));
     fireEvent.click(startBtn);
     await waitFor(() => expect(sessions).toHaveLength(1));
+  });
+
+  test("refreshes facts from server before starting a new session so ?parent deletions never resurrect", async () => {
+    let serverFacts = [
+      { id: "f-1", text: "Name is Leo", createdAt: "2026-12-10T10:00:00Z" },
+      { id: "f-2", text: "Has a dog named Max", createdAt: "2026-12-10T10:01:00Z" },
+    ];
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.endsWith("/engine")) {
+        return new Response(JSON.stringify({ engine: "elevenlabs" }), { status: 200 });
+      }
+      if (url.endsWith("/api/facts")) {
+        return new Response(JSON.stringify({ facts: serverFacts }), { status: 200 });
+      }
+      return new Response("{}", { status: 404 });
+    });
+
+    render(<App />);
+    const startBtn = await screen.findByRole("button", { name: /Start conversation/i });
+    await waitFor(() => expect(startBtn.hasAttribute("disabled")).toBe(false));
+
+    // Simulate deletion from ?parent in another tab before user starts conversation.
+    serverFacts = [serverFacts[0]];
+    fireEvent.click(startBtn);
+    await waitFor(() => expect(sessions).toHaveLength(1));
+    expect(sessions[0].deps.systemPrompt).toContain("Name is Leo");
+    expect(sessions[0].deps.systemPrompt).not.toContain("Has a dog named Max");
+  });
+
+  test("UC-4 notifies live VoiceSession on ambiguous delete, confirms on yes, and queues rapid deletes", async () => {
+    const initialFacts = [
+      { id: "f-1", text: "Likes drawing robots", createdAt: "2026-12-10T10:00:00Z" },
+      { id: "f-2", text: "Likes drawing dinosaurs", createdAt: "2026-12-10T10:01:00Z" },
+      { id: "f-3", text: "Name is Leo", createdAt: "2026-12-10T10:02:00Z" },
+    ];
+
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (url.endsWith("/engine")) {
+        return new Response(JSON.stringify({ engine: "elevenlabs" }), { status: 200 });
+      }
+      if (url.endsWith("/api/facts")) {
+        return new Response(JSON.stringify({ facts: initialFacts }), { status: 200 });
+      }
+      if (url.endsWith("/api/memory/utterance")) {
+        const body = JSON.parse(String(init?.body ?? "{}")) as {
+          text: string;
+          pendingDeleteIds?: string[];
+        };
+        if (body.pendingDeleteIds?.length === 2 && /^yes$/i.test(body.text)) {
+          return new Response(
+            JSON.stringify({
+              status: "deleted",
+              deletedIds: ["f-1", "f-2"],
+              addedFacts: [],
+              ambiguousCandidates: [],
+              facts: [initialFacts[2]],
+            }),
+            { status: 200 },
+          );
+        }
+        return new Response(
+          JSON.stringify({
+            status: "ambiguous",
+            deletedIds: [],
+            addedFacts: [],
+            ambiguousCandidates: [initialFacts[0], initialFacts[1]],
+            facts: initialFacts,
+          }),
+          { status: 200 },
+        );
+      }
+      return new Response("{}", { status: 404 });
+    });
+
+    render(<App />);
+    const startBtn = await screen.findByRole("button", { name: /Start conversation/i });
+    await waitFor(() => expect(startBtn.hasAttribute("disabled")).toBe(false));
+    fireEvent.click(startBtn);
+    await waitFor(() => expect(sessions).toHaveLength(1));
+
+    await act(async () => {
+      sessions[0].deps.bus.emit({
+        type: "stt-result",
+        result: { text: "Forget what I like drawing", words: [] },
+      });
+    });
+
+    await waitFor(() => expect(sessions[0].notifyContext).toHaveBeenCalledTimes(1));
+    expect(sessions[0].notifyContext.mock.calls[0][0]).toContain("Likes drawing robots");
+    expect(sessions).toHaveLength(1);
+
+    await act(async () => {
+      sessions[0].deps.bus.emit({
+        type: "stt-result",
+        result: { text: "yes", words: [] },
+      });
+    });
+
+    await waitFor(() => expect(sessions).toHaveLength(2));
+    expect(sessions[1].deps.systemPrompt).toContain("Name is Leo");
+    expect(sessions[1].deps.systemPrompt).not.toContain("robots");
+    expect(sessions[1].deps.systemPrompt).not.toContain("dinosaurs");
+  });
+
+  test("queues consecutive voice deletes during reconnect without losing the latest facts prompt", async () => {
+    const initialFacts = [
+      { id: "f-1", text: "Name is Leo", createdAt: "2026-12-10T10:00:00Z" },
+      { id: "f-2", text: "Has a dog named Max", createdAt: "2026-12-10T10:01:00Z" },
+      { id: "f-3", text: "Likes drawing dinosaurs", createdAt: "2026-12-10T10:02:00Z" },
+    ];
+
+    let utteranceCount = 0;
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.endsWith("/engine")) {
+        return new Response(JSON.stringify({ engine: "elevenlabs" }), { status: 200 });
+      }
+      if (url.endsWith("/api/facts")) {
+        return new Response(JSON.stringify({ facts: initialFacts }), { status: 200 });
+      }
+      if (url.endsWith("/api/memory/utterance")) {
+        utteranceCount += 1;
+        if (utteranceCount === 1) {
+          return new Response(
+            JSON.stringify({
+              status: "deleted",
+              deletedIds: ["f-2"],
+              addedFacts: [],
+              ambiguousCandidates: [],
+              facts: [initialFacts[0], initialFacts[2]],
+            }),
+            { status: 200 },
+          );
+        }
+        return new Response(
+          JSON.stringify({
+            status: "deleted",
+            deletedIds: ["f-3"],
+            addedFacts: [],
+            ambiguousCandidates: [],
+            facts: [initialFacts[0]],
+          }),
+          { status: 200 },
+        );
+      }
+      return new Response("{}", { status: 404 });
+    });
+
+    render(<App />);
+    const startBtn = await screen.findByRole("button", { name: /Start conversation/i });
+    await waitFor(() => expect(startBtn.hasAttribute("disabled")).toBe(false));
+    fireEvent.click(startBtn);
+    await waitFor(() => expect(sessions).toHaveLength(1));
+
+    await act(async () => {
+      sessions[0].deps.bus.emit({
+        type: "stt-result",
+        result: { text: "Forget Max", words: [] },
+      });
+      sessions[0].deps.bus.emit({
+        type: "stt-result",
+        result: { text: "Also forget dinosaurs", words: [] },
+      });
+    });
+
+    await waitFor(() => expect(sessions.length).toBeGreaterThanOrEqual(3));
+    const last = sessions[sessions.length - 1];
+    expect(last.deps.systemPrompt).toContain("Name is Leo");
+    expect(last.deps.systemPrompt).not.toContain("Max");
+    expect(last.deps.systemPrompt).not.toContain("dinosaurs");
   });
 });

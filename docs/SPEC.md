@@ -58,10 +58,10 @@
   - **Expected Outcome:** Main page shows non-blocking `"Memory server offline"` banner while voice conversation continues working normally; `?parent` shows clear offline/retry state.
 
 ## 6. UI & Screen Specification
-| Screen ID | Route / Entry | Interactive HTML Mockup (HITL Approved) | Key Controls & Layout Sections | Required UI States | Design-System Reuse Contract |
+| Screen ID | Route / Entry | Component & Layout Contract | Key Controls & Layout Sections | Required UI States | Design-System Reuse Contract |
 |---|---|---|---|---|---|
-| **S-1** | `?parent` | `.cto-memory/reports/mockups/parent-facts.html` | Header with `"Back to voice"` link, selection toolbar (`Select all`, `Delete selected`, `Delete all`), persisted fact list with checkboxes and per-row `Delete` button, inline delete-all confirmation | `default`, `loading`, `empty`, `error`, `offline`, `confirm-delete` | Reuse `src/scene/tokens.css` & `.admin-shell` patterns in `src/memory.css`; zero static inline styles |
-| **S-2** | Default (`?` / `/`, minimal additions to `src/App.tsx`) | N/A (existing instrument untouched; no child delete panel) | Subtle `"Parent"` link in existing header, non-blocking `"Memory server offline"` banner, subtle live toast (`P1`) when a fact is remembered/forgotten by voice | `default`, `offline`, `toast` | Reuse `src/scene/tokens.css` variables in `src/memory.css`; zero static inline styles |
+| **S-1** | `?parent` | `src/Parent.tsx` + `src/memory.css` | Header with `"Back to voice"` link, selection toolbar (`Select all`, `Delete selected`, `Delete all`), persisted fact list with checkboxes and per-row `Delete` button, inline delete-all confirmation | `default`, `loading`, `empty`, `error`, `offline`, `confirm-delete` | Reuse `src/scene/tokens.css` & `.admin-shell` patterns in `src/memory.css`; zero static inline styles |
+| **S-2** | Default (`?` / `/`, minimal additions to `src/App.tsx`) | `src/App.tsx` (existing instrument untouched; no child delete panel) | Subtle `"Parent"` link in existing header, non-blocking `"Memory server offline"` banner, subtle live toast (`P1`) when a fact is remembered/forgotten by voice | `default`, `offline`, `toast` | Reuse `src/scene/tokens.css` variables in `src/memory.css`; zero static inline styles |
 
 ## 7. Acceptance Criteria (Given / When / Then)
 - [ ] **AC-1 (`FR-1`, `UC-1`):** **Given** `server/` is started cleanly, **When** a fact is extracted/saved and `server/` is restarted, **Then** `GET /api/facts` returns the exact persisted fact across restart → `server/server.test.mjs`

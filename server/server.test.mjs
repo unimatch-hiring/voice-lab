@@ -1,5 +1,5 @@
 import http from "node:http";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, test } from "vitest";
@@ -119,5 +119,51 @@ describe("H1 loopback Worker LLM stub & real server/ HTTP contract", () => {
     expect(res.status).toBe(200);
     const data = await res.json();
     expect(data.status).toBe("llm_unavailable");
+  });
+
+  test("supports single DELETE /api/facts/:id, 404/400 validation, corrupt clear(), and strict CORS", async () => {
+    const dir = mkdtempSync(path.join(os.tmpdir(), "voice-lab-h1-edge-"));
+    cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
+    const dataFile = path.join(dir, "facts.json");
+    const workerUrl = await startStubWorker(() => ({ status: 200, body: { choices: [] } }));
+    const srv = await startMemoryHttpServer({ dataFile, workerUrl });
+
+    // Seed two facts via corrupted recovery check -> store API -> clear on corrupt file.
+    writeFileSync(dataFile, "{broken-json", "utf8");
+    const clearCorrupt = await fetch(`${srv.url}/api/facts`, { method: "DELETE" });
+    expect(clearCorrupt.status).toBe(200);
+    expect((await clearCorrupt.json()).facts).toEqual([]);
+    expect(JSON.parse(readFileSync(dataFile, "utf8")).facts).toEqual([]);
+
+    // Write valid facts directly to exercise DELETE /api/facts/:id and 404/400.
+    writeFileSync(
+      dataFile,
+      JSON.stringify({ facts: [{ id: "f-one", text: "Name is Ada", createdAt: "2026-12-10T10:00:00Z" }] }),
+      "utf8",
+    );
+
+    const badPct = await fetch(`${srv.url}/api/facts/%E0%A4%A`, { method: "DELETE" });
+    expect(badPct.status).toBe(400);
+
+    const missing = await fetch(`${srv.url}/api/facts/unknown-id`, { method: "DELETE" });
+    expect(missing.status).toBe(404);
+
+    const deleted = await fetch(`${srv.url}/api/facts/f-one`, { method: "DELETE" });
+    expect(deleted.status).toBe(200);
+    expect((await deleted.json()).deletedIds).toEqual(["f-one"]);
+    expect(JSON.parse(readFileSync(dataFile, "utf8")).facts).toEqual([]);
+
+    // Strict CORS rejects untrusted origins (including screening fork previews) and accepts localhost preflight.
+    const forbidden = await fetch(`${srv.url}/api/facts`, {
+      headers: { origin: "https://unimatch-screening.github.io" },
+    });
+    expect(forbidden.status).toBe(403);
+
+    const preflight = await fetch(`${srv.url}/api/facts`, {
+      method: "OPTIONS",
+      headers: { origin: "http://localhost:5173" },
+    });
+    expect(preflight.status).toBe(204);
+    expect(preflight.headers.get("access-control-allow-origin")).toBe("http://localhost:5173");
   });
 });

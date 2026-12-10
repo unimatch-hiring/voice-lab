@@ -249,6 +249,10 @@ export class AgentSession implements VoiceSession {
     this.vadOpen = false;
   }
 
+  notifyContext(text: string): void {
+    this.conversation?.sendContextualUpdate?.(text);
+  }
+
   async stop(): Promise<void> {
     this.running = false;
     this.speaking = false;
