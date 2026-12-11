@@ -1,6 +1,7 @@
 # Deploy
 
-Two independent pieces.
+Two independent pieces. The child-memory server (`server/`) is not deployed: it runs
+locally, and the published build has no `VITE_MEMORY_URL`, so it remembers nothing.
 
 ## Frontend — GitHub Pages
 

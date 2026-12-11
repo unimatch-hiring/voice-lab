@@ -31,6 +31,22 @@ a rebuild. For local runs a build-time variable also works:
 VITE_VIBE_TOKEN=<token> npm run dev
 ```
 
+## Child memory (local only)
+
+The agent can remember facts about the child between conversations. A parent can check
+them, change their priority or remove them at `?parent`, and the child can ask the agent to
+forget them. It needs the memory server in `server/`, running separately:
+
+```sh
+cd server && npm start                              # http://localhost:8790
+VITE_MEMORY_URL=http://localhost:8790 npm run dev   # from the repo root
+```
+
+Then talk at `http://localhost:5173/voice-lab/?child=mia` and check what was saved at
+`http://localhost:5173/voice-lab/?parent&child=mia`. Without `VITE_MEMORY_URL` nothing is
+remembered, and the published site never sets it. How it works and what it does not do yet:
+[server/README.md](server/README.md).
+
 ## Looking at a branch
 
 Push it. Every branch but `main` is published under its own path, so a change can be
@@ -57,8 +73,11 @@ page: [docs/deploy.md](docs/deploy.md#where-previews-live).
 - `src/lib/pipeline/` — the conversation and the stage stream it emits
 - `src/lib/` — transport, config, token storage, the mouth's signal path
 - `src/lib/persona.ts` — the agent's role, sent as an override when the session opens
+- `src/lib/memory.ts` — child memory: loads facts into the prompt, extracts and removes them after a session
+- `src/Parent.tsx` — the `?parent` page: what is saved about a child, and a Remove button
 - `src/scene/` — the scene; reads the event stream only and knows nothing about the pipeline
 - `worker/` — Cloudflare Worker minting short-lived tokens (no audio flows through it)
+- `server/` — the child-memory store: a separate Node process with SQLite, run locally
 - `tools/` — sprite builder for the character
 
 More detail, by area: [docs/](docs/). Working on the code: [CLAUDE.md](./CLAUDE.md).

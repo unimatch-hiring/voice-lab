@@ -5,6 +5,8 @@ import type { Engine, SessionDeps, VoiceSession } from "./lib/pipeline/session";
 import { BACKUP_ENGINE_NOTICE } from "./lib/engine";
 import { createTransport, WorkerError } from "./lib/transport";
 import { loadConfig } from "./lib/config";
+import { createMemory } from "./lib/memory";
+import { childFromSearch } from "./lib/route";
 import type { TurnMetrics } from "./lib/types";
 import { loadToken, saveToken } from "./lib/tokenStore";
 import { Recorder, fixtureFilename, toFixtureJson } from "./lib/recorder";
@@ -112,6 +114,12 @@ export function App() {
     };
   }, [config, transport]);
 
+  const memory = useMemo(() => {
+    if (!config.memoryUrl) return undefined;
+    const childId = childFromSearch(location.search);
+    return createMemory({ url: config.memoryUrl, childId, transport });
+  }, [config, transport]);
+
   const sessionRef = useRef<VoiceSession | null>(null);
   /** The engine the last start attempt used, so its failure is worded for that engine. */
   const engineRef = useRef<Engine>("elevenlabs");
@@ -137,8 +145,9 @@ export function App() {
         );
         setEndedBy(reason);
       },
+      memory,
     };
-  }, [bus, transport, recorder]);
+  }, [bus, transport, recorder, memory]);
 
   // Stable across renders on purpose. The mouth's animation loop depends on this
   // callback, and handing it a fresh arrow every render used to tear the loop down

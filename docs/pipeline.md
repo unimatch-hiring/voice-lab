@@ -64,6 +64,25 @@ role it opened with, so switching roles means a new session. And the agent must 
 override: with it disallowed the server closes the connection instead of ignoring the
 field, which reaches the page as a dropped conversation rather than an error about prompts.
 
+With child memory on (`VITE_MEMORY_URL`), the override is the persona prompt plus the
+child's name, age and 10 highest-priority facts (`pickForPrompt` and `withMemory` in
+[`memory.ts`](../src/lib/memory.ts)); `persona.ts` itself never changes. The facts are fetched alongside the session token, and a server that is
+slow (over 1.5 s) or down means a session with no facts, never one that fails to start.
+
+## Child memory at session end
+
+`agentSession.ts` keeps every `onMessage` of the session. When it ends — `stop()` or
+`onDisconnect`, whichever comes first, once per session — the turns and the facts loaded at
+start go to `memory.remember()`, which is not awaited, so the stop button never waits on an
+LLM call. `endSession()` closes the socket at once, so a sentence the child is still saying
+would never be transcribed: when stop is pressed with the `stt` lane or VAD open, the agent
+is muted and `stop()` waits up to 2 s for that sentence before ending. `isRunning` stays true during the
+wait and a second `stop()` joins the first, so a second click cannot start a new session or
+save before the sentence arrives. This needs the agent's
+`client_events` (see above); without them stop ends at once. Each session holds its own transcript, because a quick restart can deliver the
+old socket's disconnect after the new session began. The Deepgram engine has no memory.
+Details: [server/README.md](../server/README.md).
+
 ## Backup engine: Deepgram
 
 When ElevenLabs is down, a key can be switched to [Deepgram's Voice Agent

@@ -10,6 +10,7 @@ export default defineConfig({
   // repo. Without this the suite collects those too and reports failures nobody wrote.
   test: {
     environment: "jsdom",
-    exclude: ["**/node_modules/**", "**/dist/**", "**/.claude/**"],
+    // server/ is a separate Node project tested with node:test (`cd server && npm test`).
+    exclude: ["**/node_modules/**", "**/dist/**", "**/.claude/**", "server/**"],
   },
 });

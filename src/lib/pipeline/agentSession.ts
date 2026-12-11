@@ -2,6 +2,7 @@ import { Conversation } from "@elevenlabs/client";
 import { Desmoother } from "../mouthLevel";
 import { SYSTEM_PROMPT } from "../persona";
 import { coveredMs } from "../coverage";
+import { pickForPrompt, withMemory, type KnownFact, type Turn } from "../memory";
 import type { StageName, TurnMetrics } from "../types";
 import type { SessionDeps, VoiceSession } from "./session";
 
@@ -23,6 +24,21 @@ const VAD_SPEECH = 0.5;
  * forever. Reading that as "audio is playing" is a mouth stuck open.
  */
 const FROZEN_MS = 250;
+
+/**
+ * Ending the session closes the socket at once, so a sentence the child is still saying
+ * when stop is pressed would never be transcribed. stop() waits this long for it.
+ */
+const FINISH_SENTENCE_MS = 2000;
+
+interface Transcript {
+  turns: Turn[];
+  /** What was loaded at start, so the extractor can skip it or name it for removal. */
+  facts: KnownFact[];
+  remembered: boolean;
+  /** Set while stop() waits for the child's last sentence; called when it arrives. */
+  finish?: () => void;
+}
 
 export class AgentSession implements VoiceSession {
   private conversation: Awaited<ReturnType<typeof Conversation.startSession>> | null = null;
@@ -50,11 +66,19 @@ export class AgentSession implements VoiceSession {
    * bench's readout described a signal nothing was using.
    */
   private sharpen = new Desmoother();
+  /**
+   * One per start. A stop followed by a quick restart can deliver the old socket's
+   * disconnect late, so handlers hold their own transcript rather than reading a field.
+   */
+  private transcript: Transcript | null = null;
+  /** The stop in progress; a second stop() joins it rather than saving early. */
+  private stopping: Promise<void> | null = null;
 
   constructor(private deps: AgentSessionDeps) {}
 
+  /** Still true while stop() waits for the last sentence, so a second click stops, not starts. */
   get isRunning(): boolean {
-    return this.running;
+    return this.running || this.stopping !== null;
   }
 
   /**
@@ -87,14 +111,24 @@ export class AgentSession implements VoiceSession {
   async start(): Promise<void> {
     if (this.running) return;
 
-    const { token } = await this.deps.transport.agentToken();
+    const [{ token }, facts] = await Promise.all([
+      this.deps.transport.agentToken(),
+      this.deps.memory?.load() ?? [],
+    ]);
     this.resetTurn();
+    const transcript: Transcript = { turns: [], facts, remembered: false };
+    this.transcript = transcript;
 
     this.conversation = await Conversation.startSession({
       conversationToken: token,
 
       // The role travels with the handshake: the server applies it only at start.
-      overrides: { agent: { prompt: { prompt: SYSTEM_PROMPT } } },
+      // Only the top facts go to the agent; the extractor still sees them all (transcript.facts).
+      overrides: {
+        agent: {
+          prompt: { prompt: withMemory(SYSTEM_PROMPT, pickForPrompt(facts).map((f) => f.text)) },
+        },
+      },
 
       onModeChange: ({ mode }) => {
         // `Mode` is only "speaking" | "listening" — there is no third value, so the model's
@@ -123,6 +157,12 @@ export class AgentSession implements VoiceSession {
       },
 
       onMessage: ({ message, source }) => {
+        transcript.turns.push({ source, text: message });
+        // Stop was pressed: keep the words, but the scene has already closed.
+        if (transcript.finish) {
+          if (source === "user") transcript.finish();
+          return;
+        }
         if (source === "user") {
           const at = performance.now();
           this.closeLane("stt", at);
@@ -162,6 +202,7 @@ export class AgentSession implements VoiceSession {
       },
 
       onDisconnect: (details) => {
+        transcript.finish?.();
         this.running = false;
         // The mouth reads through `conversation`, and the SDK keeps answering after
         // the socket closes — with the last thing it played. Dropping the handle
@@ -170,6 +211,7 @@ export class AgentSession implements VoiceSession {
         this.conversation = null;
         this.speaking = false;
         this.closeAllLanes(performance.now());
+        this.remember(transcript);
         this.deps.onEnded(
           details.reason,
           details.reason === "error" ? details.message : undefined,
@@ -249,12 +291,51 @@ export class AgentSession implements VoiceSession {
     this.vadOpen = false;
   }
 
-  async stop(): Promise<void> {
+  /** Both stop() and the disconnect it causes end a session; only the first one counts. */
+  private remember(transcript: Transcript | null): void {
+    if (!transcript || transcript.remembered || !this.deps.memory) return;
+    transcript.remembered = true;
+    if (!transcript.turns.some((t) => t.source === "user")) {
+      console.info("[memory] no words from the child were transcribed; nothing to save");
+      return;
+    }
+    console.info(`[memory] session ended, extracting from ${transcript.turns.length} turns`);
+    // Not awaited: an LLM call and a POST must not hold up the stop button.
+    void this.deps.memory.remember([...transcript.turns], transcript.facts);
+  }
+
+  stop(): Promise<void> {
+    this.stopping ??= this.end().finally(() => {
+      this.stopping = null;
+    });
+    return this.stopping;
+  }
+
+  private async end(): Promise<void> {
+    const transcript = this.transcript;
+    // Recognition or speech in progress: the child is mid-sentence.
+    const midSentence = this.lanes.has("stt") || this.vadOpen;
     this.running = false;
     this.speaking = false;
     this.closeAllLanes(performance.now());
     const conversation = this.conversation;
     this.conversation = null;
+
+    if (conversation && transcript && midSentence) {
+      // The agent would start answering the sentence; the child pressed stop, so mute it.
+      conversation.setVolume({ volume: 0 });
+      await new Promise<void>((resolve) => {
+        const timer = setTimeout(done, FINISH_SENTENCE_MS);
+        function done() {
+          clearTimeout(timer);
+          resolve();
+        }
+        transcript.finish = done;
+      });
+      transcript.finish = undefined;
+    }
+
+    this.remember(transcript);
     await conversation?.endSession().catch(() => undefined);
   }
 }
