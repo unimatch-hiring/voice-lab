@@ -11,12 +11,15 @@ There are no zones on the account, so the address will be `*.workers.dev`.
 
 ```sh
 cd worker
-wrangler secret put ELEVENLABS_API_KEY
 wrangler secret put OPENROUTER_API_KEY   # the LLM proxy; without it /llm/ answers 503
 wrangler deploy
 ```
 
 Never write secrets to files.
+
+ElevenLabs needs no key here: the agent (`AGENT_ID`, corporate account) has auth off, so its
+session token is asked for without one, and the hiring key there has no write access, which the
+keyed call requires.
 
 Merging a change under `worker/` to `main` deploys it: after CI passes,
 [`worker.yml`](../.github/workflows/worker.yml) (**Deploy Worker**) runs
@@ -234,7 +237,6 @@ Over the limit is `429`. The token limits are approximate (Cloudflare Rate Limit
 `.dev.vars` (gitignored, never commit):
 
 ```
-ELEVENLABS_API_KEY=...
 DEEPGRAM_API_KEY=...
 OPENROUTER_API_KEY=...
 ```
