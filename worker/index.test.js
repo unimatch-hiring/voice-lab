@@ -140,6 +140,14 @@ describe("minting a session token", () => {
     expect((await r.json()).token).toBe("session-token");
   });
 
+  it("asks ElevenLabs for the session token without the API key", async () => {
+    const fetchSpy = stubElevenLabs();
+    await worker.fetch(req("/agent/token", { headers: { "x-vibe-token": "vibe_el" } }), env());
+    const [url, init] = fetchSpy.mock.calls[0];
+    expect(String(url)).toContain("agent_id=agent_test");
+    expect(new Headers(init?.headers).has("xi-api-key")).toBe(false);
+  });
+
   it("no longer honours a permanent token from the environment: every key expires", async () => {
     const fetchSpy = stubElevenLabs();
     const e = env({ VIBE_TOKEN: "permanent" });

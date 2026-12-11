@@ -330,11 +330,12 @@ export default {
     if (path === "/engine") return json({ engine: who.engine });
 
     // Session token for ElevenLabs Agents: short-lived and scoped to one conversation, so
-    // it can safely reach the browser. The API key never leaves the Worker.
+    // it can safely reach the browser. Asked without an API key: the agent has auth off and
+    // the hiring key in the corporate account may not write to agents, which the keyed call
+    // needs (401 missing_permissions). The interview key above is what guards this path.
     if (path === "/agent/token") {
       const r = await fetch(
         `https://api.elevenlabs.io/v1/convai/conversation/token?agent_id=${env.AGENT_ID}`,
-        { headers: { "xi-api-key": env.ELEVENLABS_API_KEY } },
       );
       if (!r.ok) return json({ error: "upstream failed", status: r.status }, 502);
       const body = await r.json();
