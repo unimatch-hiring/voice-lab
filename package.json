@@ -7,7 +7,9 @@
     "dev": "vite",
     "build": "tsc -b && vite build",
     "preview": "vite preview",
-    "test": "vitest run"
+    "test": "vitest run",
+    "server": "node server/index.ts",
+    "reanalyze": "node server/reanalyze.ts"
   },
   "dependencies": {
     "@elevenlabs/client": "^1.17.0",

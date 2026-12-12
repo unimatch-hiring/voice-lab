@@ -5,7 +5,7 @@ import type { Engine, SessionDeps, VoiceSession } from "./lib/pipeline/session";
 import { BACKUP_ENGINE_NOTICE } from "./lib/engine";
 import { createTransport, WorkerError } from "./lib/transport";
 import { loadConfig } from "./lib/config";
-import type { TurnMetrics } from "./lib/types";
+import type { PipelineEvent, TurnMetrics } from "./lib/types";
 import { loadToken, saveToken } from "./lib/tokenStore";
 import { Recorder, fixtureFilename, toFixtureJson } from "./lib/recorder";
 import { Waterfall } from "./scene/Waterfall";
@@ -42,7 +42,12 @@ export function startFailureMessage(e: unknown, engine: Engine = "elevenlabs"): 
   return raw;
 }
 
-export function App() {
+export interface AppProps {
+  systemPrompt?: string;
+  onEvent?: (e: PipelineEvent) => void;
+}
+
+export function App({ systemPrompt, onEvent }: AppProps = {}) {
   // The token comes from IndexedDB, i.e. asynchronously, so config lives in state.
   // The first render is offline and flips to live mode once the token is read.
   const [storedToken, setStoredToken] = useState("");
@@ -61,6 +66,14 @@ export function App() {
     };
   }, []);
   const bus = useMemo(() => new EventBus(), []);
+  // Latest handler in a ref, so a new function identity from the parent does not resubscribe.
+  const onEventRef = useRef(onEvent);
+  onEventRef.current = onEvent;
+  const hasOnEvent = onEvent !== undefined;
+  useEffect(() => {
+    if (!hasOnEvent) return;
+    return bus.on((e) => onEventRef.current?.(e));
+  }, [bus, hasOnEvent]);
   const [error, setError] = useState<string | null>(null);
   // The waterfall scrolls a 6s window, so a finished turn vanishes from it within
   // seconds. Keeping the metrics means the result of the run stays on screen —
@@ -120,6 +133,7 @@ export function App() {
     return {
       bus,
       transport,
+      systemPrompt,
       onTurn: (turn) => {
         setMetrics(turn);
         recorder.addTurn(turn);
@@ -138,7 +152,7 @@ export function App() {
         setEndedBy(reason);
       },
     };
-  }, [bus, transport, recorder]);
+  }, [bus, transport, recorder, systemPrompt]);
 
   // Stable across renders on purpose. The mouth's animation loop depends on this
   // callback, and handing it a fresh arrow every render used to tear the loop down

@@ -28,7 +28,7 @@ vi.mock("@elevenlabs/client", () => ({
 
 afterEach(() => vi.restoreAllMocks());
 
-async function harness() {
+async function harness(systemPrompt?: string) {
   const bus = new EventBus();
   const events: PipelineEvent[] = [];
   bus.on((e) => events.push(e));
@@ -40,6 +40,7 @@ async function harness() {
     transport: { agentToken: async () => ({ token: "t", agentId: "a" }) } as never,
     onTurn: (m) => turns.push(m),
     onEnded: () => {},
+    systemPrompt,
   });
 
   await session.start();
@@ -100,6 +101,13 @@ test("the role is sent with the handshake, not left to the agent's own prompt", 
     | { agent?: { prompt?: { prompt?: string } } }
     | undefined;
   expect(overrides?.agent?.prompt?.prompt).toBe(SYSTEM_PROMPT);
+});
+
+test("a systemPrompt in the deps replaces the default role in the handshake", async () => {
+  await harness("Talk to a child gently.");
+
+  const overrides = startOptions.overrides as { agent?: { prompt?: { prompt?: string } } };
+  expect(overrides.agent?.prompt?.prompt).toBe("Talk to a child gently.");
 });
 
 test("the token counter starts over on every turn instead of growing for the whole call", async () => {

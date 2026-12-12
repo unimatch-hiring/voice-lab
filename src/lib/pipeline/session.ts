@@ -15,6 +15,8 @@ export interface SessionDeps {
    * decided it was done, or the connection failed.
    */
   onEnded: (reason: "user" | "agent" | "error", message?: string) => void;
+  /** Replaces the default persona prompt; the kid page passes the server-built instructions. */
+  systemPrompt?: string;
 }
 
 /** What the page drives, whichever engine is underneath. */
