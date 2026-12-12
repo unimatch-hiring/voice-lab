@@ -440,3 +440,10 @@ test("every new turn is announced, so per-turn readouts start over", async () =>
 
   expect(starts()).toBe(before + 1);
 });
+
+test("askConfirmation queues a natural spoken question via InjectAgentMessage", async () => {
+  const { session, socket } = await harness();
+
+  session.askConfirmation('Did you want me to forget "Likes robots"?');
+  expect(socket.json().some((m) => m.type === "InjectAgentMessage" && m.message === 'Did you want me to forget "Likes robots"?' && m.behavior === "queue")).toBe(true);
+});

@@ -94,7 +94,7 @@ export class AgentSession implements VoiceSession {
       conversationToken: token,
 
       // The role travels with the handshake: the server applies it only at start.
-      overrides: { agent: { prompt: { prompt: SYSTEM_PROMPT } } },
+      overrides: { agent: { prompt: { prompt: this.deps.systemPrompt ?? SYSTEM_PROMPT } } },
 
       onModeChange: ({ mode }) => {
         // `Mode` is only "speaking" | "listening" — there is no third value, so the model's
@@ -247,6 +247,13 @@ export class AgentSession implements VoiceSession {
     this.intervals = [];
     this.lanes.clear();
     this.vadOpen = false;
+  }
+
+  askConfirmation(question: string): void {
+    this.conversation?.sendContextualUpdate?.(`Ask the child warmly: "${question}"`);
+    this.conversation?.sendUserMessage?.(
+      `[Memory confirmation needed — ask the child warmly now: "${question}"]`,
+    );
   }
 
   async stop(): Promise<void> {
