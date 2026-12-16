@@ -227,6 +227,7 @@ export class DeepgramSession implements VoiceSession {
           return;
         }
         this.metrics.ttsChars += content.length;
+        this.deps.bus.emit({ type: "agent-final", text: content, at });
         this.deps.bus.emit({ type: "agent-reply", text: content, at });
         if (this.injection?.text === content.trim()) this.settleInjection(true);
         return;

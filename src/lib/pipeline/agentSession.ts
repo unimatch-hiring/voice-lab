@@ -139,6 +139,7 @@ export class AgentSession implements VoiceSession {
           return;
         }
 
+        this.deps.bus.emit({ type: "agent-final", text: message, at: performance.now() });
         // `onAgentChatResponsePart` streams the reply earlier but is experimental and does
         // not always fire, so this is the source of record.
         this.metrics.ttsChars += message.length;

@@ -148,3 +148,17 @@ test("end to end is the turn's wall-clock time, not the sum of overlapping stage
 
   expect(turns[0].totalMs).toBe(2000);
 });
+
+test("every complete reply reaches the bus as agent-final, also when it was streamed", async () => {
+  const { events } = await harness();
+
+  handlers.onAgentChatResponsePart?.({ text: "Hello " } as never);
+  handlers.onAgentChatResponsePart?.({ text: "there." } as never);
+  handlers.onMessage?.({ message: "Hello there.", source: "ai" } as never);
+  handlers.onMessage?.({ message: "Not streamed.", source: "ai" } as never);
+  handlers.onMessage?.({ message: "child words", source: "user" } as never);
+
+  const texts = (type: string) => events.filter((e) => e.type === type).map((e) => (e as { text: string }).text);
+  expect(texts("agent-final")).toEqual(["Hello there.", "Not streamed."]);
+  expect(texts("agent-reply")).toEqual(["Not streamed."]);
+});
