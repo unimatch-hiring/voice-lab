@@ -32,6 +32,22 @@ a rebuild. A preview keeps it in memory only and asks again after a reload. For 
 VITE_VIBE_TOKEN=<token> npm run dev
 ```
 
+## Parent alerts
+
+Run locally, never published: every conversation on the main page is stored and checked for
+concerns, and `?parent` shows them live.
+
+```sh
+VOICE_LAB_KEY=vibe_… npm run server   # interview key from ?admin
+npm run dev                            # then http://localhost:5173/voice-lab/?parent
+```
+
+The server checks the key with the Worker when it starts. A wrong or expired key, a spent budget or an
+unreachable Worker shows in the terminal and on `?parent` as `Checks are not working` with the reason;
+conversations are still recorded, and the ones that could not be checked are checked again once it works.
+
+Details: [docs/safety.md](docs/safety.md).
+
 ## Looking at a branch
 
 Push it. Every branch but `main` is published under its own path, so a change can be
@@ -61,6 +77,8 @@ page: [docs/deploy.md](docs/deploy.md#where-previews-live).
 - `src/scene/` — the scene; reads the event stream only and knows nothing about the pipeline
 - `worker/` — Cloudflare Worker: interview keys, short-lived grants, and the relay for the
   ElevenLabs conversation socket
+- `server/` — local safety server: stores every conversation on the main page, checks it with
+  GPT-6 Luna after each agent reply, and feeds the parent page `?parent` ([safety](docs/safety.md))
 - `tools/` — sprite builder for the character
 
 More detail, by area: [docs/](docs/). Working on the code: [CLAUDE.md](./CLAUDE.md).

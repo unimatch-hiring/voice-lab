@@ -18,3 +18,10 @@ describe("pickRoute", () => {
     expect(pickRoute("?bench", false)).toBe("bench");
   });
 });
+
+describe("the parent page", () => {
+  it("opens on the main site and in a preview", () => {
+    expect(pickRoute("?parent", false)).toBe("parent");
+    expect(pickRoute("?parent&dialog=abc", true)).toBe("parent");
+  });
+});

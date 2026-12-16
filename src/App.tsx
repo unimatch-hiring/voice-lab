@@ -8,6 +8,8 @@ import { loadConfig } from "./lib/config";
 import type { TurnMetrics } from "./lib/types";
 import { loadToken, saveToken } from "./lib/tokenStore";
 import { Recorder, fixtureFilename, toFixtureJson } from "./lib/recorder";
+import { DialogRecorder } from "./lib/safety/dialogRecorder";
+import { safetyApiBase } from "./lib/safety/config";
 import { Waterfall } from "./scene/Waterfall";
 import { StageBreakdown } from "./scene/StageBreakdown";
 import { Transcript } from "./scene/Transcript";
@@ -88,6 +90,10 @@ export function App() {
   // conversation to a JSON file.
   const recording = useMemo(() => new URLSearchParams(location.search).has("record"), []);
   const recorder = useMemo(() => new Recorder(bus), [bus]);
+  const dialogRecorder = useMemo(() => {
+    const safetyBase = safetyApiBase();
+    return safetyBase ? new DialogRecorder(bus, safetyBase) : null;
+  }, [bus]);
   const [savedAs, setSavedAs] = useState<string | null>(null);
   // The session is built before the save helper exists, and its `onEnded` needs to call it.
   const saveRecordingRef = useRef<(() => void) | null>(null);
@@ -126,6 +132,7 @@ export function App() {
       },
       onEnded: (reason, message) => {
         setTalking(false);
+        dialogRecorder?.stop(reason);
         // The agent can hang up on its own, in which case the transport button is never
         // pressed — without this the recording of that conversation is simply lost.
         if (reason !== "user") saveRecordingRef.current?.();
@@ -138,7 +145,7 @@ export function App() {
         setEndedBy(reason);
       },
     };
-  }, [bus, transport, recorder]);
+  }, [bus, transport, recorder, dialogRecorder]);
 
   // Stable across renders on purpose. The mouth's animation loop depends on this
   // callback, and handing it a fresh arrow every render used to tear the loop down
@@ -169,6 +176,7 @@ export function App() {
     const running = sessionRef.current;
     if (running?.isRunning) {
       await running.stop();
+      dialogRecorder?.stop("user");
       setTalking(false);
       setEndedBy("user");
       if (recording) saveRecording();
@@ -187,6 +195,7 @@ export function App() {
       if (!mountedRef.current) return;
       setEngine(current);
       engineRef.current = current;
+      dialogRecorder?.start(current);
       const generation = generationRef.current;
       const session = createSession(current, sessionDeps);
       sessionRef.current = session;
@@ -198,6 +207,7 @@ export function App() {
       }
       setTalking(true);
     } catch (e) {
+      dialogRecorder?.stop("error");
       setError(startFailureMessage(e, engineRef.current));
       setTalking(false);
     } finally {
@@ -209,10 +219,11 @@ export function App() {
   useEffect(
     () => () => {
       generationRef.current += 1;
+      dialogRecorder?.stop("user");
       void sessionRef.current?.stop();
       sessionRef.current = null;
     },
-    [sessionDeps],
+    [sessionDeps, dialogRecorder],
   );
 
   return (
