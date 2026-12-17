@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import worker from "./index.js";
 import { DEFAULT_MAX_TOKENS, LlmBudget, MAX_BODY_BYTES, MAX_BUDGET_USD } from "./llm.js";
@@ -5,6 +6,9 @@ import { DEFAULT_MAX_TOKENS, LlmBudget, MAX_BODY_BYTES, MAX_BUDGET_USD } from ".
 const ORIGIN = "http://localhost:5173";
 const OPENROUTER_KEY = "sk-or-v1-test-secret-not-real";
 const KEY = "vibe_candidate";
+
+/** The KV name an interview key is stored under: its hash, never the key itself. */
+const stored = (token) => `key2:${createHash("sha256").update(token).digest("hex")}`;
 const IN_AN_HOUR = Date.now() + 3600_000;
 
 function fakeKv(initial = {}) {
@@ -57,7 +61,7 @@ function env(over = {}) {
   return {
     ALLOWED_ORIGINS: ORIGIN,
     OPENROUTER_API_KEY: OPENROUTER_KEY,
-    KEYS: fakeKv({ [`key:${KEY}`]: record() }),
+    KEYS: fakeKv({ [stored(KEY)]: record() }),
     LLM_BUDGET: fakeBudgets(),
     ...over,
   };
@@ -169,7 +173,7 @@ describe("who may use the LLM proxy", () => {
 
   it("rejects a key past its expiry that KV has not dropped yet", async () => {
     const { spy } = stubOpenRouter();
-    const e = env({ KEYS: fakeKv({ [`key:${KEY}`]: record({ expiresAt: Date.now() - 1000 }) }) });
+    const e = env({ KEYS: fakeKv({ [stored(KEY)]: record({ expiresAt: Date.now() - 1000 }) }) });
     const r = await worker.fetch(llm(ask()), e);
     expect(r.status).toBe(401);
     expect(spy).not.toHaveBeenCalled();
@@ -310,14 +314,14 @@ describe("the budget per key", () => {
 
   it("honours a smaller budget set when the key was issued", async () => {
     stubOpenRouter({ cost: 0.05 });
-    const e = env({ KEYS: fakeKv({ [`key:${KEY}`]: record({ budgetUsd: 0.05 }) }) });
+    const e = env({ KEYS: fakeKv({ [stored(KEY)]: record({ budgetUsd: 0.05 }) }) });
     expect((await worker.fetch(llm(ask()), e)).status).toBe(200);
     expect((await worker.fetch(llm(ask()), e)).status).toBe(402);
   });
 
   it("keeps one key's spending off another's", async () => {
     stubOpenRouter({ cost: 5 });
-    const e = env({ KEYS: fakeKv({ [`key:${KEY}`]: record(), "key:vibe_other": record() }) });
+    const e = env({ KEYS: fakeKv({ [stored(KEY)]: record(), [stored("vibe_other")]: record() }) });
     await worker.fetch(llm(ask()), e);
     expect((await worker.fetch(llm(ask(), { token: "vibe_other" }), e)).status).toBe(200);
   });

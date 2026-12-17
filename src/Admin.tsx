@@ -108,12 +108,30 @@ export function Admin() {
         polling.current = false;
       }
     };
-    const id = setInterval(() => {
+    const tick = () => {
       setNow(Date.now());
       void poll();
-    }, 60_000);
-    return () => {
+    };
+    // Only a visible tab polls: each list costs Worker KV lists, 1000 a day on the free plan,
+    // and a tab forgotten in the background spent most of them.
+    let id: ReturnType<typeof setInterval> | undefined;
+    const start = () => {
+      id ??= setInterval(tick, 60_000);
+    };
+    const stop = () => {
       clearInterval(id);
+      id = undefined;
+    };
+    const onVisibility = () => {
+      if (document.visibilityState !== "visible") return stop();
+      tick();
+      start();
+    };
+    if (document.visibilityState === "visible") start();
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      stop();
+      document.removeEventListener("visibilitychange", onVisibility);
       listVersion.current++;
     };
   }, [authed, session, workerUrl, show]);
