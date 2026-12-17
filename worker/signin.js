@@ -26,9 +26,23 @@ export const SESSION_TTL_SECONDS = 4 * 3600;
  * Bump the suffix to sign everyone out with a deploy: sessions under the old prefix are
  * never read again and KV expires them on their own.
  */
-const SESSION_PREFIX = "sess2:";
+const SESSION_PREFIX = "sess3:";
+/** When a person was taken off the list; sessions issued before it stay dead if they are put back. */
+const REMOVED_PREFIX = "removed:";
 
 const sessionKey = async (token) => `${SESSION_PREFIX}${await sha256(token)}`;
+
+function parseSession(raw) {
+  try {
+    const session = JSON.parse(raw);
+    return typeof session?.email === "string" ? session : null;
+  } catch {
+    return null;
+  }
+}
+
+/** One answer for every failed code, so it says nothing about who is on the list. */
+const BAD_CODE = "invalid or expired code";
 
 const normalise = (email) => String(email ?? "").trim().toLowerCase();
 
@@ -194,20 +208,33 @@ export async function verifyCode(req, env, json, ctx) {
     return json({ error: "too many attempts" }, 429);
   }
 
-  const result = await guard(env, email, "verify", { hash: await sha256(`${email}:${code}`) });
+  const result = await guard(env, email, "verify", {
+    hash: await sha256(`${email}:${code}`),
+    source: await sha256(ip),
+  });
   if (!result.ok) {
     console.warn("signin verify failed", { email: await emailTag(email), ip, reason: result.reason });
     if (result.alert) {
       await later(ctx, alertAdmins(env, `voice-lab: ${result.alert} wrong sign-in codes for ${email} in 10 minutes, latest from ${ip}.`));
     }
-    return json({ error: result.reason === "wrong" ? "wrong code" : "code expired" }, 401);
+    return json({ error: BAD_CODE }, 401);
+  }
+
+  // A code sent before the person was taken off the list must not still buy a session.
+  const slack = await env.KEYS.get(`admin:${email}`);
+  if (slack === null) {
+    console.warn("signin verify failed", { email: await emailTag(email), ip, reason: "unlisted" });
+    return json({ error: BAD_CODE }, 401);
   }
 
   const session = randomToken();
+  const issuedAt = Date.now();
   // Hashed for the same reason the code is: KV contents must not be a way in.
-  await env.KEYS.put(await sessionKey(session), email, {
-    expirationTtl: SESSION_TTL_SECONDS,
-  });
+  await env.KEYS.put(
+    await sessionKey(session),
+    JSON.stringify({ email, slack, issuedAt, expiresAt: issuedAt + SESSION_TTL_SECONDS * 1000 }),
+    { expirationTtl: SESSION_TTL_SECONDS },
+  );
   return json({ session, email });
 }
 
@@ -215,14 +242,22 @@ export async function verifyCode(req, env, json, ctx) {
  * Whose session this is, or null.
  *
  * The allowlist is consulted on every call, not just at sign-in: a session lives hours,
- * and removing someone has to lock them out now rather than when it expires.
+ * and removing someone has to lock them out now rather than when it expires. A session
+ * also dies when the person's Slack ID changes or they are removed, even if put back later.
+ * Its own expiry is checked too, since KV may serve a row a while past its TTL.
  */
 export async function sessionEmail(req, env) {
   const token = req.headers.get("x-admin-session") ?? "";
   if (!token || !env.KEYS) return null;
-  const email = await env.KEYS.get(await sessionKey(token));
-  if (!email) return null;
-  return (await env.KEYS.get(`admin:${email}`)) === null ? null : email;
+  const session = parseSession(await env.KEYS.get(await sessionKey(token)));
+  if (!session || !(session.expiresAt > Date.now())) return null;
+  const [slack, removedAt] = await Promise.all([
+    env.KEYS.get(`admin:${session.email}`),
+    env.KEYS.get(`${REMOVED_PREFIX}${session.email}`),
+  ]);
+  if (slack === null || slack !== session.slack) return null;
+  if (removedAt !== null && Number(removedAt) >= session.issuedAt) return null;
+  return session.email;
 }
 
 /**
@@ -259,8 +294,8 @@ export async function addPerson(req, env, json) {
 }
 
 /**
- * Takes someone off the list. Never the caller and never the last one: an empty list
- * hands the tool back to whoever holds the bootstrap password.
+ * Takes someone off the list. Never the caller and never the last one: an empty list locks
+ * everyone out until someone with Cloudflare access writes an `admin:<email>` entry into KV.
  */
 export async function removePerson(email, who, env, json) {
   const target = normalise(email);
@@ -270,5 +305,8 @@ export async function removePerson(email, who, env, json) {
   const { keys } = await env.KEYS.list({ prefix: "admin:" });
   if (keys.length <= 1) return json({ error: "cannot remove the last admin" }, 409);
   await env.KEYS.delete(key);
+  // Kept as long as a session can live: past that, no session from before the removal is left.
+  await env.KEYS.put(`${REMOVED_PREFIX}${target}`, String(Date.now()), { expirationTtl: SESSION_TTL_SECONDS });
+  await guard(env, target, "forget");
   return json({ removed: target });
 }

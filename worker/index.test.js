@@ -106,6 +106,7 @@ function env(over = {}) {
     ELEVENLABS_AGENT_ID: "agent_test",
     AGENT_TICKET_SECRET: "ticket-secret",
     ELEVENLABS_API_KEY: "el-key",
+    // Still bound on the deployed Worker; the code must ignore it.
     ADMIN_TOKEN: "admin-secret",
     KEYS: fakeKv(LIVE_KEYS),
     GUARD: fakeGuards(),
@@ -121,10 +122,16 @@ async function sha256(text) {
   return [...new Uint8Array(d)].map((b) => b.toString(16).padStart(2, "0")).join("");
 }
 
+/** Stores a live session for `token` the way verifyCode writes one. */
+async function putSession(kv, token, email, slack) {
+  const issuedAt = Date.now();
+  await kv.put(`sess3:${await sha256(token)}`, JSON.stringify({ email, slack, issuedAt, expiresAt: issuedAt + 4 * 3600_000 }));
+}
+
 /** Puts an address on the list and gives it a live session; returns the header for it. */
 async function signIn(kv, email = "admin@example.test") {
   await kv.put(`admin:${email}`, "U0ADMIN");
-  await kv.put(`sess2:${await sha256(SESSION)}`, email);
+  await putSession(kv, SESSION, email, "U0ADMIN");
   return { "x-admin-session": SESSION };
 }
 
@@ -595,13 +602,6 @@ describe("issuing interview keys", () => {
     expect(r.status).toBe(401);
   });
 
-  it("refuses admin endpoints when no ADMIN_TOKEN is configured", async () => {
-    const r = await worker.fetch(
-      req("/admin/people", { method: "GET", headers: { "x-admin-token": "" } }),
-      env({ ADMIN_TOKEN: undefined }),
-    );
-    expect(r.status).toBe(401);
-  });
 });
 
 describe("listing and revoking", () => {
@@ -931,7 +931,7 @@ describe("signing in by code", () => {
     await e.KEYS.put(`admin:${LISTED}`, "U0ADMIN");
     const { body } = await signInFor(LISTED, e);
 
-    expect(e.KEYS.ttls.get(`sess2:${await sha256(body.session)}`)).toBe(4 * 3600);
+    expect(e.KEYS.ttls.get(`sess3:${await sha256(body.session)}`)).toBe(4 * 3600);
   });
 
   it("burns the code after five wrong guesses", async () => {
@@ -968,7 +968,7 @@ describe("signing in by code", () => {
 
     expect((await worker.fetch(req("/admin/keys", { method: "GET", headers }), e)).status).toBe(200);
 
-    await e.KEYS.put(`sess2:${await sha256("second-session")}`, "second@example.com");
+    await putSession(e.KEYS, "second-session", "second@example.com", "U0SECOND");
     await worker.fetch(
       req(`/admin/people/${encodeURIComponent(LISTED)}`, {
         method: "DELETE",
@@ -1127,14 +1127,14 @@ describe("counting sign-in attempts", () => {
     const code = await requestCode(e, sent);
 
     const ctx = fakeCtx();
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     const results = await Promise.all(
       Array.from({ length: 20 }, () => verify(e, code === "00000000" ? "00000001" : "00000000", ctx)),
     );
     await ctx.settle();
 
     expect(results.map((r) => r.status)).toEqual(Array(20).fill(401));
-    const bodies = await Promise.all(results.map((r) => r.json()));
-    expect(bodies.filter((b) => b.error === "wrong code")).toHaveLength(MAX_TRIES - 1);
+    expect(warn.mock.calls.filter(([, f]) => f.reason === "wrong")).toHaveLength(MAX_TRIES - 1);
     expect(e.GUARD.objects.get(LISTED).store.get("failures")).toHaveLength(20);
     expect((await verify(e, code)).status, "the real code is dead after the cap").toBe(401);
   });
@@ -1317,7 +1317,7 @@ describe("signing out", () => {
     const e = env();
     const mine = await signIn(e.KEYS);
     await e.KEYS.put("admin:other@example.com", "U0OTHER");
-    await e.KEYS.put(`sess2:${await sha256("other-session")}`, "other@example.com");
+    await putSession(e.KEYS, "other-session", "other@example.com", "U0OTHER");
 
     await signOut(mine, e);
 
@@ -1333,6 +1333,7 @@ describe("signing out", () => {
     const e = env();
     await e.KEYS.put("admin:old@example.com", "U0OLD");
     await e.KEYS.put(`sess:${await sha256("old-session")}`, "old@example.com");
+    await e.KEYS.put(`sess2:${await sha256("old-session")}`, "old@example.com");
 
     expect((await listKeys({ "x-admin-session": "old-session" }, e)).status).toBe(401);
   });
@@ -1411,7 +1412,7 @@ describe("limits on issuing keys", () => {
     const first = await signIn(e.KEYS, "first@example.com");
     for (let i = 0; i < KEYS_PER_HOUR; i++) await issue(first, e);
     await e.KEYS.put("admin:second@example.com", "U0SECOND");
-    await e.KEYS.put(`sess2:${await sha256("second-session")}`, "second@example.com");
+    await putSession(e.KEYS, "second-session", "second@example.com", "U0SECOND");
 
     expect((await issue({ "x-admin-session": "second-session" }, e)).status).toBe(200);
   });
@@ -1428,16 +1429,16 @@ describe("limits on issuing keys", () => {
   });
 });
 
-describe("the bootstrap password", () => {
+describe("the old bootstrap password", () => {
   const BOOTSTRAP = { "x-admin-token": "admin-secret" };
   const people = (method, e, body) => worker.fetch(req("/admin/people", { method, headers: BOOTSTRAP, body }), e);
 
-  it("seeds the allowlist while it is empty", async () => {
+  it("no longer seeds an empty allowlist: that takes a hand-written KV entry", async () => {
     const e = env();
     const r = await people("POST", e, { email: "first@example.test", slack: "U0FIRST1" });
 
-    expect(r.status).toBe(200);
-    expect(await e.KEYS.get("admin:first@example.test")).toBe("U0FIRST1");
+    expect(r.status).toBe(401);
+    expect(await e.KEYS.get("admin:first@example.test")).toBeNull();
   });
 
   it("cannot add anyone once the list has someone on it", async () => {
@@ -1491,14 +1492,6 @@ describe("removing admins", () => {
     await remove("other@example.com", headers, e);
 
     expect((await remove("me@example.com", headers, e)).status).toBe(409);
-  });
-
-  it("keeps the last admin on the list when refused", async () => {
-    const e = env();
-    await e.KEYS.put("admin:only@example.com", "U0ONLY");
-    await remove("only@example.com", { "x-admin-token": "admin-secret" }, e);
-
-    expect(e.KEYS.store.has("admin:only@example.com")).toBe(true);
   });
 
   it("still removes someone else while others remain", async () => {

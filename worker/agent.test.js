@@ -4,8 +4,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import worker, { LlmBudget } from "./index.js";
 import { DEEPGRAM_MODELS, TICKET_TTL_SECONDS } from "./agent.js";
 import {
-  DEEPGRAM_USD_PER_MINUTE, KEY_GONE_REASON, MAX_DEEPGRAM_CONVERSATION_MINUTES, VOICE_BUDGET_REASON, VOICE_BUDGET_USD,
-  VOICE_BUSY_REASON, VOICE_METER_UNAVAILABLE, VOICE_METER_WRITE_REASON, VOICE_TOO_LONG_REASON,
+  DEEPGRAM_USD_PER_MINUTE, EXPIRED_KEY_GRACE_MS, KEY_EXPIRED_REASON, KEY_GONE_REASON, MAX_DEEPGRAM_CONVERSATION_MINUTES,
+  MAX_ELEVENLABS_CONVERSATION_MINUTES, VOICE_BUDGET_REASON, VOICE_BUDGET_USD, VOICE_BUSY_REASON, VOICE_METER_UNAVAILABLE,
+  VOICE_METER_WRITE_REASON, voiceTooLongReason,
 } from "./voice.js";
 
 const ORIGIN = "http://localhost:5173";
@@ -896,39 +897,22 @@ describe("a running conversation, rechecked", () => {
   it.each([
     ["ElevenLabs", "/agent/token", "vibe_el", upgrade, "elevenlabs"],
     ["Deepgram", "/deepgram-token", "vibe_dg", dgUpgrade, "deepgram"],
-  ])("the key expiring does not end a running %s conversation", async (_, path, token, toRequest, engine) => {
+  ])("a running %s conversation ends a few minutes after its key expires", async (_, path, token, toRequest, engine) => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
     const e = env();
     e.KEYS.store.set(keyName(token), JSON.stringify({ engine, expiresAt: Date.now() + 2 * 60_000 }));
     const url = await socketUrl(e, { path, token });
-    const { server } = stubSockets();
+    const { server, upstream } = stubSockets();
+    vi.spyOn(console, "log").mockImplementation(() => {});
     await worker.fetch(toRequest(url), e);
 
     await vi.advanceTimersByTimeAsync(3 * 60_000);
-    expect(server.closed, "past the expiry, still in KV").toBeNull();
-    // KV drops the key by its TTL a little later.
+    // KV drops the key by its TTL; that is not a revocation.
     e.KEYS.store.delete(keyName(token));
-    await vi.advanceTimersByTimeAsync(3 * 60_000);
-    expect(server.closed, "gone from KV after its expiry").toBeNull();
-  });
-
-  it("a key that expires mid-conversation keeps the Deepgram ceiling: the conversation ends on $5", async () => {
-    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
-    const e = env();
-    e.KEYS.store.set(keyName("vibe_dg"), JSON.stringify({ engine: "deepgram", expiresAt: Date.now() + 2 * 60_000 }));
-    await spentOnVoice(e, "vibe_dg", VOICE_BUDGET_USD - 1);
-    const url = await socketUrl(e, { path: "/deepgram-token", token: "vibe_dg" });
-    const { server, upstream } = stubSockets();
-    vi.spyOn(console, "log").mockImplementation(() => {});
-    await worker.fetch(dgUpgrade(url), e);
-
-    await vi.advanceTimersByTimeAsync(3 * 60_000);
-    e.KEYS.store.delete(keyName("vibe_dg"));
-    expect((await voiceOf(e, "vibe_dg"))[0], "the expiry alarm keeps a running session").toMatchObject({ engine: "deepgram" });
-    await vi.advanceTimersByTimeAsync(10 * 60_000);
-    expect(server.closed, "$1 of Deepgram is 13⅓ minutes").toBeNull();
+    await vi.advanceTimersByTimeAsync(EXPIRED_KEY_GRACE_MS - 2 * 60_000);
+    expect(server.closed, "inside the grace after the expiry").toBeNull();
     await vi.advanceTimersByTimeAsync(60_000);
-    expect(server.closed).toEqual({ code: 1008, reason: VOICE_BUDGET_REASON });
+    expect(server.closed).toEqual({ code: 1008, reason: KEY_EXPIRED_REASON });
     expect(upstream.closed.code).toBe(1000);
   });
 
@@ -980,20 +964,25 @@ describe("a running conversation, rechecked", () => {
     await vi.advanceTimersByTimeAsync((MAX_DEEPGRAM_CONVERSATION_MINUTES - 1) * 60_000);
     expect(server.closed, "$5 of Deepgram is 66⅔ minutes, the limit comes first").toBeNull();
     await vi.advanceTimersByTimeAsync(60_000);
-    expect(server.closed).toEqual({ code: 1008, reason: VOICE_TOO_LONG_REASON });
+    expect(server.closed).toEqual({ code: 1008, reason: voiceTooLongReason("deepgram") });
     expect(upstream.closed.code).toBe(1000);
     expect(log.mock.calls.map(([l]) => JSON.parse(l).reason)).toContain("voice_conversation_too_long");
   });
 
-  it("an ElevenLabs conversation has no length limit", async () => {
+  it(`an ElevenLabs conversation ends at ${MAX_ELEVENLABS_CONVERSATION_MINUTES} minutes, though it has no dollar cap`, async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
     const e = env();
     e.KEYS.store.set(keyName("vibe_el"), JSON.stringify({ engine: "elevenlabs", expiresAt: Date.now() + 3 * 3600_000 }));
     const url = await socketUrl(e);
-    const { server } = stubSockets();
+    const { server, upstream } = stubSockets();
+    vi.spyOn(console, "log").mockImplementation(() => {});
     await worker.fetch(upgrade(url), e);
-    await vi.advanceTimersByTimeAsync(2 * MAX_DEEPGRAM_CONVERSATION_MINUTES * 60_000);
+
+    await vi.advanceTimersByTimeAsync((MAX_ELEVENLABS_CONVERSATION_MINUTES - 1) * 60_000);
     expect(server.closed).toBeNull();
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(server.closed).toEqual({ code: 1008, reason: voiceTooLongReason("elevenlabs") });
+    expect(upstream.closed.code).toBe(1000);
   });
 
   it("revoking the key ends the conversation even while the meter is down", async () => {

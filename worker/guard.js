@@ -6,7 +6,11 @@
 
 const MINUTE = 60_000;
 
-/** The code dies ten minutes after it is sent, or after this many wrong guesses. */
+/**
+ * The code dies ten minutes after it is sent, or after this many wrong guesses. Each source
+ * (a hashed IP) gets its own code and its own tries: a stranger asking for codes or guessing
+ * neither replaces nor burns the one the admin is about to type.
+ */
 export const CODE_TTL_MS = 10 * MINUTE;
 export const MAX_TRIES = 5;
 /**
@@ -17,9 +21,13 @@ export const MAX_TRIES = 5;
 export const CODE_LIMIT = 3;
 export const CODE_LIMIT_WINDOW_MS = 15 * MINUTE;
 export const CODES_PER_DAY = 10;
-/** Codes per address from all sources together, so many machines still cannot farm codes. */
+/**
+ * Codes per address from all sources together, so many machines still cannot farm codes.
+ * A source this address has signed in from before is exempt, or strangers could lock the admin out.
+ */
 export const CODES_PER_DAY_PER_ADDRESS = 30;
 const DAY_MS = 24 * 60 * MINUTE;
+export const TRUSTED_FOR_MS = 30 * DAY_MS;
 /** Above this many wrong codes or code requests per window: a person burns a code at five. */
 export const ALERT_THRESHOLD = 10;
 export const ALERT_WINDOW_MS = 10 * MINUTE;
@@ -48,12 +56,18 @@ function issuedBySource(store, now) {
   return Object.fromEntries(entries);
 }
 
-function refusal(issued, mine, now) {
+function refusal(issued, mine, now, trusted) {
   if (mine.filter((t) => now - t < CODE_LIMIT_WINDOW_MS).length >= CODE_LIMIT) return "window";
   if (mine.length >= CODES_PER_DAY) return "daily";
-  if (issued.length >= CODES_PER_DAY_PER_ADDRESS) return "address";
+  if (!trusted && issued.length >= CODES_PER_DAY_PER_ADDRESS) return "address";
   return null;
 }
+
+const liveCodes = (store, now) =>
+  Object.fromEntries(Object.entries(store.get("codes") ?? {}).filter(([, code]) => code.expiresAt > now));
+
+const trustedSources = (store, now) =>
+  Object.fromEntries(Object.entries(store.get("trusted") ?? {}).filter(([, at]) => now - at < TRUSTED_FOR_MS));
 
 /** Records a code request; stores the new code's hash only if the address is under its caps. */
 export function issue(store, { hash, source = "unknown", now }) {
@@ -64,37 +78,48 @@ export function issue(store, { hash, source = "unknown", now }) {
   const issued = recent(store.get("issued"), now, DAY_MS);
   const bySource = issuedBySource(store, now);
   const mine = bySource[source] ?? [];
-  const reason = refusal(issued, mine, now);
+  const reason = refusal(issued, mine, now, Object.hasOwn(trustedSources(store, now), source));
   if (reason) return { issued: false, reason, alert };
 
   store.put("issued", [...issued, now]);
   store.put("issuedBy", { ...bySource, [source]: [...mine, now] });
-  store.put("code", { hash, tries: 0, expiresAt: now + CODE_TTL_MS });
+  store.put("codes", { ...liveCodes(store, now), [source]: { hash, tries: 0, expiresAt: now + CODE_TTL_MS } });
   return { issued: true, alert };
 }
 
 /**
- * Spends one try on the live code. The try is taken before the hash is compared, so a
- * burst of parallel guesses cannot all slip under the cap.
+ * Spends one try on the code issued to this source. The try is taken before the hash is
+ * compared, so a burst of parallel guesses cannot all slip under the cap.
  */
-export function verify(store, { hash, now }) {
-  const code = store.get("code");
-  if (!code || code.expiresAt <= now) {
-    if (code) store.delete("code");
+export function verify(store, { hash, source = "unknown", now }) {
+  const codes = liveCodes(store, now);
+  const code = codes[source];
+  if (!code) {
     // An address that never had a code here is not ours to count; it would only create rows.
     if (store.get("issued") === undefined) return { ok: false, reason: "expired", alert: 0 };
+    store.put("codes", codes);
     return failure(store, now, "expired");
   }
 
   if (code.hash === hash) {
-    store.delete("code");
+    delete codes[source];
+    store.put("codes", codes);
+    store.put("trusted", { ...trustedSources(store, now), [source]: now });
     return { ok: true, alert: 0 };
   }
 
   const tries = code.tries + 1;
-  if (tries >= MAX_TRIES) store.delete("code");
-  else store.put("code", { ...code, tries });
+  if (tries >= MAX_TRIES) delete codes[source];
+  else codes[source] = { ...code, tries };
+  store.put("codes", codes);
   return failure(store, now, tries >= MAX_TRIES ? "burned" : "wrong");
+}
+
+/** For a person taken off the list: no code of theirs can still be typed in. */
+export function forget(store) {
+  store.delete("codes");
+  store.delete("trusted");
+  return { ok: true };
 }
 
 function failure(store, now, reason) {
@@ -111,7 +136,7 @@ export function mint(store, { now }) {
   return { ok: true };
 }
 
-const OPS = { issue, verify, mint, alertSlot };
+const OPS = { issue, verify, forget, mint, alertSlot };
 
 /**
  * Plain class with a fetch handler rather than an RPC subclass: `DurableObject` comes from

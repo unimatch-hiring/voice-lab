@@ -12,6 +12,11 @@ import {
   voiceLeftForNewConversation, voiceSession, watchVoiceBudget,
 } from "./voice.js";
 
+export const ENGINES = ["elevenlabs", "deepgram"];
+const DEFAULT_ENGINE = "elevenlabs";
+
+export const engineOf = (value) => (ENGINES.includes(value) ? value : DEFAULT_ENGINE);
+
 export const AGENT_SOCKET_PATH = "/agent/ws";
 export const DEEPGRAM_SOCKET_PATH = "/deepgram/ws";
 /** Long enough for the page to open the socket right after asking, too short to pass around. */
@@ -167,6 +172,8 @@ async function relay(req, env, ctx, { json, refuse, log }, spec) {
   // Revoking a key also stops a ticket issued to it a few seconds earlier.
   const key = await liveKeyById(keyId, env);
   if (!key) return refuse("key_invalid", 401, "key is no longer valid");
+  // The ticket may predate an engine switch in the admin page; the key's setting wins.
+  if (engineOf(key.record.engine) !== spec.engine) return refuse("engine_mismatch", 403, "key is set to another engine");
 
   /** The page shows a close reason; a refused handshake would reach it as a bare 1006. */
   const closedAtOnce = (code, reason) => {
@@ -195,6 +202,7 @@ async function relay(req, env, ctx, { json, refuse, log }, spec) {
     return closedAtOnce(1011, VOICE_METER_WRITE_REASON);
   }
   if (opened.refused === "ticket_used") return refuse("ticket_used", 401, "ticket used");
+  if (opened.refused === "ticket_expired") return refuse("ticket_expired", 401, "ticket expired");
   if (opened.refused === "budget") {
     log("voice_budget_exhausted");
     return closedAtOnce(1008, VOICE_BUDGET_REASON);
