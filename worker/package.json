@@ -1,0 +1,8 @@
+{
+  "name": "voice-lab-token-minter",
+  "private": true,
+  "type": "module",
+  "devDependencies": {
+    "wrangler": "4.123.0"
+  }
+}

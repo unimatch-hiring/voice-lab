@@ -36,15 +36,17 @@ jobs:
     # repository secret of the same name still reaches this job.
     environment: production
     steps:
-      # This is the one job in the repository that runs with a credential, so it is the
-      # one worth watching. The runner reports every outbound connection it makes; a
-      # step that has started talking to somewhere new is how an attempt to carry the
-      # token off the machine shows up. Audit until the reports have named the real
-      # endpoints across a few deploys, then switch to `block` with them listed —
-      # blocking against a guessed list breaks the deploy and teaches nobody anything.
-      - uses: step-security/harden-runner@b09bb98e06d4d774595224525879c09bc6e98c40 # v2.20.1
+      # This is the one job in the repository that runs with a credential, so nothing in it
+      # may talk anywhere else. The list is what the audit reports of past deploys named:
+      # the checkout, npm for wrangler, and the Cloudflare API. A new endpoint fails the
+      # deploy loudly instead of carrying the token off.
+      - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
-          egress-policy: audit
+          egress-policy: block
+          allowed-endpoints: >
+            github.com:443
+            registry.npmjs.org:443
+            api.cloudflare.com:443
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -90,11 +92,19 @@ jobs:
               echo 'gh run rerun --repo unimatch-hiring/voice-lab --workflow "Deploy Worker"'
               echo '```'
               echo
-              echo 'Meanwhile it can be shipped by hand: `cd worker && npx wrangler deploy`.'
+              echo 'Meanwhile it can be shipped by hand: `cd worker && npm ci --ignore-scripts && ./node_modules/.bin/wrangler deploy`.'
             } >> "$GITHUB_STEP_SUMMARY"
             echo "::error::CLOUDFLARE_API_TOKEN is not set — the Worker was not deployed. See the run summary."
             exit 1
           fi
+
+      # Wrangler and everything under it come from worker/package-lock.json, checked by
+      # hash, and are installed in a step that holds no secret. --ignore-scripts: no
+      # dependency runs code at install time.
+      - name: Install wrangler
+        if: steps.changed.outputs.run == 'true'
+        working-directory: worker
+        run: npm ci --ignore-scripts
 
       - name: Deploy
         if: steps.changed.outputs.run == 'true'
@@ -105,6 +115,6 @@ jobs:
           # and are not touched by a deploy, so they never pass through CI.
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-        # Exact version, not `wrangler@4`: a floating major means whatever npm published
-        # this morning gets to run next to the token.
-        run: npx --yes wrangler@4.123.0 deploy
+          # Its telemetry host is not on the egress list.
+          WRANGLER_SEND_METRICS: "false"
+        run: ./node_modules/.bin/wrangler deploy
