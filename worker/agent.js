@@ -1,9 +1,9 @@
 /**
  * Both voice engines run through this Worker: the page holds a short-lived ticket, the
- * Worker holds the agent id and the Deepgram key. ElevenLabs checks the Origin of the
- * upgrade request against the agent's allowlist, and only a server can set that header, so
- * the agent stays closed to anyone who merely learns its id. Deepgram is told which models
- * to run by the Worker, whatever the page asks for, so a minute costs what we priced.
+ * Worker holds the agent id and the provider keys. ElevenLabs is opened by a signed URL the
+ * Worker fetches with its API key, so with authentication on the agent, knowing its id opens
+ * nothing. Deepgram is told which models to run by the Worker, whatever the page asks for,
+ * so a minute costs what we priced.
  */
 
 import { liveKeyById } from "./keys.js";
@@ -23,7 +23,7 @@ export const DEEPGRAM_SOCKET_PATH = "/deepgram/ws";
 export const TICKET_TTL_SECONDS = 60;
 /** The one host on the agent's allowlist. */
 export const AGENT_ORIGIN = "https://unimatch-hiring.github.io";
-const UPSTREAM = "https://api.elevenlabs.io/v1/convai/conversation";
+const SIGNED_URL_API = "https://api.elevenlabs.io/v1/convai/conversation/get-signed-url";
 const SUBPROTOCOL = "convai";
 /** What the SDK appends to the URL; it reaches ElevenLabs as if the page had connected. */
 const FORWARDED_QUERY = ["source", "version"];
@@ -35,6 +35,7 @@ export const DEEPGRAM_MODELS = {
   think: { type: "open_ai", model: "gpt-4o-mini" },
   speak: "aura-2-thalia-en",
 };
+export const ENGINE_MISMATCH_REASON = "This key is set to another voice engine now. Reload the page.";
 /** Messages that switch models mid-conversation; the relay ends the call instead. */
 const MODEL_CHANGES = ["UpdateSpeak", "UpdateThink"];
 
@@ -55,6 +56,7 @@ const hmacKey = (secret) =>
 export function agentConfigMissing(env) {
   if (!env.AGENT_TICKET_SECRET) return "AGENT_TICKET_SECRET";
   if (!env.ELEVENLABS_AGENT_ID) return "ELEVENLABS_AGENT_ID";
+  if (!env.ELEVENLABS_API_KEY) return "ELEVENLABS_API_KEY";
   return null;
 }
 
@@ -172,9 +174,6 @@ async function relay(req, env, ctx, { json, refuse, log }, spec) {
   // Revoking a key also stops a ticket issued to it a few seconds earlier.
   const key = await liveKeyById(keyId, env);
   if (!key) return refuse("key_invalid", 401, "key is no longer valid");
-  // The ticket may predate an engine switch in the admin page; the key's setting wins.
-  if (engineOf(key.record.engine) !== spec.engine) return refuse("engine_mismatch", 403, "key is set to another engine");
-
   /** The page shows a close reason; a refused handshake would reach it as a bare 1006. */
   const closedAtOnce = (code, reason) => {
     const [client, server] = Object.values(new WebSocketPair());
@@ -182,6 +181,12 @@ async function relay(req, env, ctx, { json, refuse, log }, spec) {
     closeWith(server, code, reason);
     return upgradeResponse(client, req, spec.subprotocol);
   };
+
+  // The ticket may predate an engine switch in the admin page; the key's setting wins.
+  if (engineOf(key.record.engine) !== spec.engine) {
+    log("engine_mismatch");
+    return closedAtOnce(1008, ENGINE_MISMATCH_REASON);
+  }
 
   // A ticket lives a minute, so the budget is checked again here, not only when it is issued.
   if (spec.engine === CAPPED_ENGINE) {
@@ -215,11 +220,12 @@ async function relay(req, env, ctx, { json, refuse, log }, spec) {
   let upstream = null;
   let failure = "";
   try {
-    const r = await fetch(spec.target(query), { headers: { upgrade: "websocket", ...spec.headers } });
+    const target = await spec.target(query);
+    const r = await fetch(target, { headers: { upgrade: "websocket", ...spec.headers } });
     upstream = r.webSocket ?? null;
     if (!upstream) failure = `${spec.engine} refused the connection (${r.status})`;
-  } catch {
-    failure = `${spec.engine} unreachable`;
+  } catch (error) {
+    failure = error instanceof UpstreamRefusal ? error.message : `${spec.engine} unreachable`;
   }
   if (!upstream) {
     usage.end();
@@ -258,6 +264,23 @@ async function relay(req, env, ctx, { json, refuse, log }, spec) {
   return upgradeResponse(client, req, spec.subprotocol);
 }
 
+/** A refusal from the provider worth showing the page as is. */
+class UpstreamRefusal extends Error {}
+
+/**
+ * A signed URL, fetched with our API key for every conversation, so the agent can require
+ * authentication: its id and an Origin header, which any client can set, open nothing.
+ */
+async function signedAgentUrl(env) {
+  const url = new URL(SIGNED_URL_API);
+  url.searchParams.set("agent_id", env.ELEVENLABS_AGENT_ID);
+  const r = await fetch(url.toString(), { headers: { "xi-api-key": env.ELEVENLABS_API_KEY } });
+  if (!r.ok) throw new UpstreamRefusal(`elevenlabs refused a signed url (${r.status})`);
+  const signed = (await r.json().catch(() => ({}))).signed_url;
+  if (typeof signed !== "string" || !/^wss?:\/\//.test(signed)) throw new UpstreamRefusal("elevenlabs sent no signed url");
+  return signed;
+}
+
 function conversationIdOf(data) {
   if (typeof data !== "string" || !data.includes("conversation_initiation_metadata")) return null;
   try {
@@ -279,9 +302,9 @@ export function handleAgentSocket(req, env, ctx, tools) {
     missing: agentConfigMissing,
     subprotocol: SUBPROTOCOL,
     headers: { origin: AGENT_ORIGIN, "sec-websocket-protocol": SUBPROTOCOL },
-    target(query) {
-      const target = new URL(UPSTREAM);
-      target.searchParams.set("agent_id", env.ELEVENLABS_AGENT_ID);
+    async target(query) {
+      const target = new URL(await signedAgentUrl(env));
+      target.protocol = "https:";
       for (const name of FORWARDED_QUERY) {
         if (query.has(name)) target.searchParams.set(name, query.get(name));
       }
@@ -292,7 +315,37 @@ export function handleAgentSocket(req, env, ctx, tools) {
       if (!usage.named) usage.name(conversationIdOf(data));
       return data;
     },
+    fromPage: elevenLabsFromPage,
   });
+}
+
+/** What the SDK sends besides the opening message and audio; anything else is dropped. */
+const ELEVENLABS_PAGE_MESSAGES = [
+  "pong", "user_activity", "user_message", "contextual_update", "client_tool_result", "feedback",
+];
+
+/**
+ * The page's frames to ElevenLabs. The opening message keeps only the prompt override the page
+ * sends: an llm, voice or tts override, if the agent allowed one, would change the price per minute.
+ */
+export function elevenLabsFromPage(data) {
+  if (typeof data !== "string") return null;
+  let message;
+  try {
+    message = JSON.parse(data);
+  } catch {
+    return null;
+  }
+  if (typeof message?.user_audio_chunk === "string") {
+    return Object.keys(message).length === 1 ? data : JSON.stringify({ user_audio_chunk: message.user_audio_chunk });
+  }
+  if (message?.type === "conversation_initiation_client_data") {
+    const prompt = message.conversation_config_override?.agent?.prompt?.prompt;
+    const opening = { type: message.type };
+    if (typeof prompt === "string") opening.conversation_config_override = { agent: { prompt: { prompt } } };
+    return JSON.stringify(opening);
+  }
+  return ELEVENLABS_PAGE_MESSAGES.includes(message?.type) ? data : null;
 }
 
 /** The page's Settings with our models in place of whatever it asked for; the rest is kept. */
@@ -300,14 +353,18 @@ export function pinModels(settings) {
   const agent = settings.agent ?? {};
   const think = (Array.isArray(agent.think) ? agent.think[0] : agent.think) ?? {};
   // `endpoint` would point Deepgram at an LLM or TTS of the page's choosing.
-  const { provider: _provider, endpoint: _endpoint, ...thinkRest } = think;
+  const { provider: _provider, endpoint: _endpoint, functions, ...thinkRest } = think;
+  // A function's own `endpoint` has Deepgram call any URL with our account; without it the page answers.
+  const clientFunctions = Array.isArray(functions)
+    ? { functions: functions.map(({ name, description, parameters }) => ({ name, description, parameters })) }
+    : {};
   const listen = agent.listen?.provider ?? {};
   return {
     ...settings,
     agent: {
       ...agent,
       listen: { provider: { type: "deepgram", model: DEEPGRAM_MODELS.listen, language: listen.language } },
-      think: { ...thinkRest, provider: { ...DEEPGRAM_MODELS.think } },
+      think: { ...thinkRest, ...clientFunctions, provider: { ...DEEPGRAM_MODELS.think } },
       speak: { provider: { type: "deepgram", model: DEEPGRAM_MODELS.speak } },
     },
   };

@@ -2,6 +2,7 @@
 import { createHash } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import worker, { LlmBudget } from "./index.js";
+import { ENGINE_MISMATCH_REASON } from "./agent.js";
 import {
   EXPIRED_KEY_GRACE_MS, KEY_EXPIRED_REASON, MAX_ELEVENLABS_CONVERSATION_MINUTES, openVoiceSession,
 } from "./voice.js";
@@ -36,6 +37,7 @@ function env(record) {
   return {
     ALLOWED_ORIGINS: ORIGIN,
     ELEVENLABS_AGENT_ID: "agent_test",
+    ELEVENLABS_API_KEY: "el-test",
     AGENT_TICKET_SECRET: "ticket-secret",
     DEEPGRAM_API_KEY: "dg-test",
     KEYS: {
@@ -70,7 +72,11 @@ function stubSockets() {
   const upstream = new FakeSocket();
   vi.stubGlobal("WebSocketPair", function WebSocketPair() { return { 0: new FakeSocket(), 1: server }; });
   vi.stubGlobal("Response", WorkersResponse);
-  const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async () => ({ status: 101, webSocket: upstream }));
+  const fetchSpy = vi.fn(async () => ({ status: 101, webSocket: upstream }));
+  const signed = "wss://api.elevenlabs.io/v1/convai/conversation?agent_id=agent_test&conversation_signature=sig";
+  vi.spyOn(globalThis, "fetch").mockImplementation(async (url, init) =>
+    String(url).includes("/get-signed-url") ? new Response(JSON.stringify({ signed_url: signed })) : fetchSpy(url, init),
+  );
   return { server, upstream, fetchSpy };
 }
 
@@ -98,11 +104,13 @@ describe("switching a key's engine", () => {
     const url = await agentSocketUrl(e);
     e.KEYS.store.set(keyName("vibe_k"), JSON.stringify({ engine: "deepgram", expiresAt: Date.now() + 3600_000 }));
 
-    const { fetchSpy } = stubSockets();
+    const { server, fetchSpy } = stubSockets();
     const r = await worker.fetch(upgrade(url), e);
 
-    expect(r.status).toBe(403);
     expect(fetchSpy).not.toHaveBeenCalled();
+    // A refused handshake reaches the page as a bare 1006; a 1008 carries the reason.
+    expect(r.status).toBe(101);
+    expect(server.closed).toEqual({ code: 1008, reason: ENGINE_MISMATCH_REASON });
   });
 });
 

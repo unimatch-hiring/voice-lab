@@ -49,6 +49,7 @@ export const voiceTooLongReason = (engine) =>
 export const KEY_GONE_REASON = "This key is no longer valid. Ask the interviewer for a new key.";
 export const KEY_EXPIRED_REASON = "This key has expired. Ask the interviewer for a new key.";
 export const VOICE_METER_WRITE_REASON = "Voice usage could not be recorded. Try again in a minute.";
+export const KEY_UNCHECKED_REASON = "This key could not be checked. Start the conversation again in a minute.";
 export const VOICE_METER_UNAVAILABLE =
   "Voice usage cannot be checked right now, so a new conversation cannot start. " +
   "Try again in a minute; if it repeats, tell the interviewer.";
@@ -309,22 +310,24 @@ export function watchVoiceBudget(env, key, engine, usage, leftUsd, onEnd) {
     }
     timer = setTimeout(recheck, Math.max(1_000, wait));
   };
-  const revoked = async () => {
+  /** "revoked", "unreadable", or null. A key that cannot be read ends the call: it may have been revoked. */
+  const keyState = async () => {
     try {
       // KV drops an expired key on its own, so a key gone before its expiry is a revoked one;
       // past the expiry the grace above decides.
-      return !(await liveKeyById(key.id, env)) && Date.now() < key.record.expiresAt;
+      return !(await liveKeyById(key.id, env)) && Date.now() < key.record.expiresAt ? "revoked" : null;
     } catch (error) {
       meterError("key_unreadable", { keyId: key.id, engine, detail: detailOf(error) });
-      return false;
+      return "unreadable";
     }
   };
   const recheck = async () => {
     // Before the meter, so a meter that is down does not keep a revoked key talking.
-    const gone = await revoked();
+    const state = await keyState();
     // The socket may have closed while KV answered; a report now would bring the session back.
     if (stopped) return;
-    if (gone) return finish("key_invalid", KEY_GONE_REASON);
+    if (state === "revoked") return finish("key_invalid", KEY_GONE_REASON);
+    if (state === "unreadable") return finish("key_unreadable", KEY_UNCHECKED_REASON);
     try {
       await usage.seen();
       if (capped) known = { leftUsd: await voiceLeftUsd(env, key.id), at: Date.now() };

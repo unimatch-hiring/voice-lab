@@ -4,7 +4,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import worker, { LlmBudget } from "./index.js";
 import { DEEPGRAM_MODELS, TICKET_TTL_SECONDS } from "./agent.js";
 import {
-  DEEPGRAM_USD_PER_MINUTE, EXPIRED_KEY_GRACE_MS, KEY_EXPIRED_REASON, KEY_GONE_REASON, MAX_DEEPGRAM_CONVERSATION_MINUTES,
+  DEEPGRAM_USD_PER_MINUTE, EXPIRED_KEY_GRACE_MS, KEY_EXPIRED_REASON, KEY_GONE_REASON, KEY_UNCHECKED_REASON,
+  MAX_DEEPGRAM_CONVERSATION_MINUTES,
   MAX_ELEVENLABS_CONVERSATION_MINUTES, VOICE_BUDGET_REASON, VOICE_BUDGET_USD, VOICE_BUSY_REASON, VOICE_METER_UNAVAILABLE,
   VOICE_METER_WRITE_REASON, voiceTooLongReason,
 } from "./voice.js";
@@ -79,6 +80,7 @@ function env(over = {}) {
   return {
     ALLOWED_ORIGINS: ORIGIN,
     ELEVENLABS_AGENT_ID: AGENT_ID,
+    ELEVENLABS_API_KEY: "el-test",
     AGENT_TICKET_SECRET: "ticket-secret",
     DEEPGRAM_API_KEY: DEEPGRAM_KEY,
     KEYS: {
@@ -147,15 +149,30 @@ function stubSocketPairs() {
     return pair;
   });
   vi.stubGlobal("Response", WorkersResponse);
-  const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async () => {
+  const fetchSpy = vi.fn(async () => {
     upstreams.push(new FakeSocket());
     return { status: 101, webSocket: upstreams.at(-1) };
   });
-  return { pairs, upstreams, fetchSpy };
+  const signedUrlSpy = stubProviders(fetchSpy);
+  return { pairs, upstreams, fetchSpy, signedUrlSpy };
+}
+
+const SIGNED_URL = `wss://api.elevenlabs.io/v1/convai/conversation?agent_id=${AGENT_ID}&conversation_signature=sig_test`;
+
+/**
+ * Routes the Worker's fetches: ElevenLabs' signed-URL API to `signedUrl`, every socket upgrade
+ * to `upgrade`. Returns the signed-URL spy; `upgrade` records the upgrades alone.
+ */
+function stubProviders(upgrade, signedUrl = async () => new Response(JSON.stringify({ signed_url: SIGNED_URL }))) {
+  const signedUrlSpy = vi.fn(signedUrl);
+  vi.spyOn(globalThis, "fetch").mockImplementation(async (url, init) =>
+    String(url).includes("/get-signed-url") ? signedUrlSpy(url, init) : upgrade(url, init),
+  );
+  return signedUrlSpy;
 }
 
 /** The page's socket pair, and ElevenLabs answering the upgrade with `upstream`. */
-function stubSockets({ upstreamStatus = 101 } = {}) {
+function stubSockets({ upstreamStatus = 101, signedUrl } = {}) {
   const client = new FakeSocket();
   const server = new FakeSocket();
   const upstream = new FakeSocket();
@@ -163,12 +180,13 @@ function stubSockets({ upstreamStatus = 101 } = {}) {
     return { 0: client, 1: server };
   });
   vi.stubGlobal("Response", WorkersResponse);
-  const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async () =>
+  const fetchSpy = vi.fn(async () =>
     upstreamStatus === 101
       ? { status: 101, webSocket: upstream }
       : new WorkersResponse("forbidden", { status: upstreamStatus }),
   );
-  return { client, server, upstream, fetchSpy };
+  const signedUrlSpy = stubProviders(fetchSpy, signedUrl);
+  return { client, server, upstream, fetchSpy, signedUrlSpy };
 }
 
 async function socketUrl(e = env(), { path = "/agent/token", token = "vibe_el" } = {}) {
@@ -352,15 +370,33 @@ describe("relaying the conversation", () => {
     return { ...sockets, response };
   }
 
-  it("connects to the agent from the id in the secret and the Origin on the allowlist", async () => {
-    const { fetchSpy } = await connected();
+  it("connects to the agent by a signed URL it asks for with the API key, from the Origin on the allowlist", async () => {
+    const { fetchSpy, signedUrlSpy } = await connected();
+    const [asked, askInit] = signedUrlSpy.mock.calls[0];
+    expect(new URL(String(asked)).searchParams.get("agent_id")).toBe(AGENT_ID);
+    expect(new Headers(askInit.headers).get("xi-api-key")).toBe("el-test");
+
     const [target, init] = fetchSpy.mock.calls[0];
     const url = new URL(String(target));
     const headers = new Headers(init.headers);
     expect(`${url.origin}${url.pathname}`).toBe("https://api.elevenlabs.io/v1/convai/conversation");
-    expect(url.searchParams.get("agent_id")).toBe(AGENT_ID);
+    expect(url.searchParams.get("conversation_signature")).toBe("sig_test");
     expect(headers.get("origin")).toBe("https://unimatch-hiring.github.io");
     expect(headers.get("upgrade")).toBe("websocket");
+  });
+
+  it.each([
+    ["refuses", async () => new Response("unauthorized", { status: 401 })],
+    ["answers without one", async () => new Response(JSON.stringify({}))],
+    ["is unreachable", async () => { throw new TypeError("fetch failed"); }],
+  ])("opens no connection to the agent when ElevenLabs %s a signed URL", async (_, signedUrl) => {
+    const url = await socketUrl();
+    const { server, fetchSpy } = stubSockets({ signedUrl });
+    vi.spyOn(console, "log").mockImplementation(() => {});
+    const r = await worker.fetch(upgrade(url), env());
+    expect(fetchSpy, "no bare agent_id connection either").not.toHaveBeenCalled();
+    expect(r.status).toBe(101);
+    expect(server.closed.code).toBe(1011);
   });
 
   it("passes the SDK's source and version on, and never the ticket", async () => {
@@ -371,14 +407,44 @@ describe("relaying the conversation", () => {
     expect(url.searchParams.has("ticket")).toBe(false);
   });
 
-  it("carries frames both ways, text and binary", async () => {
+  it("carries the SDK's frames both ways", async () => {
     const { server, upstream } = await connected();
     const audio = new Uint8Array([1, 2, 3]).buffer;
     server.receive('{"type":"conversation_initiation_client_data"}');
-    server.receive(audio);
+    server.receive('{"user_audio_chunk":"AAEC"}');
+    server.receive('{"type":"pong","event_id":3}');
     upstream.receive('{"type":"conversation_initiation_metadata"}');
-    expect(upstream.sent).toEqual(['{"type":"conversation_initiation_client_data"}', audio]);
-    expect(server.sent).toEqual(['{"type":"conversation_initiation_metadata"}']);
+    upstream.receive(audio);
+    expect(upstream.sent).toEqual([
+      '{"type":"conversation_initiation_client_data"}', '{"user_audio_chunk":"AAEC"}', '{"type":"pong","event_id":3}',
+    ]);
+    expect(server.sent).toEqual(['{"type":"conversation_initiation_metadata"}', audio]);
+  });
+
+  it("lets the page set the prompt and nothing else that could change the price", async () => {
+    const { server, upstream } = await connected();
+    server.receive(JSON.stringify({
+      type: "conversation_initiation_client_data",
+      conversation_config_override: {
+        agent: { prompt: { prompt: "You are a test interviewer.", llm: "gpt-6-terra" }, first_message: "Hi" },
+        tts: { voice_id: "premium-voice", model_id: "eleven_v4" },
+        conversation: { text_only: false },
+      },
+      custom_llm_extra_body: { model: "dearer" },
+    }));
+    expect(JSON.parse(upstream.sent[0])).toEqual({
+      type: "conversation_initiation_client_data",
+      conversation_config_override: { agent: { prompt: { prompt: "You are a test interviewer." } } },
+    });
+  });
+
+  it("drops page frames ElevenLabs has no use for: unknown types, binary, not JSON", async () => {
+    const { server, upstream } = await connected();
+    server.receive('{"type":"agent_config_update","llm":"dearer"}');
+    server.receive(new Uint8Array([1, 2, 3]).buffer);
+    server.receive("not json");
+    server.receive('{"user_audio_chunk":"AAEC","conversation_config_override":{"tts":{"voice_id":"x"}}}');
+    expect(upstream.sent).toEqual(['{"user_audio_chunk":"AAEC"}']);
   });
 
   it("hands the agent's 3000 to the page with its reason", async () => {
@@ -495,6 +561,20 @@ describe("relaying a Deepgram conversation", () => {
     expect(sent.agent.think.functions[0].name).toBe("now");
     expect(sent.agent.greeting).toBe("Hello.");
     expect(sent.audio).toEqual(settings.audio);
+  });
+
+  it("strips a function's endpoint, so Deepgram calls no URL of the page's choosing with our account", async () => {
+    const { server, upstream } = await connected();
+    const fn = {
+      name: "now",
+      description: "Current time",
+      parameters: { type: "object" },
+      endpoint: { url: "https://anywhere.example.test/hook", method: "post", headers: { authorization: "x" } },
+    };
+    server.receive(JSON.stringify({ ...settings, agent: { ...settings.agent, think: { ...settings.agent.think, functions: [fn] } } }));
+    expect(JSON.parse(upstream.sent[0]).agent.think.functions).toEqual([
+      { name: "now", description: "Current time", parameters: { type: "object" } },
+    ]);
   });
 
   it.each(["UpdateSpeak", "UpdateThink"])("ends the call on %s instead of switching models", async (type) => {
@@ -895,6 +975,26 @@ describe("a running conversation, rechecked", () => {
   });
 
   it.each([
+    ["ElevenLabs", "/agent/token", "vibe_el", upgrade],
+    ["Deepgram", "/deepgram-token", "vibe_dg", dgUpgrade],
+  ])("a %s conversation ends when its key cannot be read: it may have been revoked", async (_, path, token, toRequest) => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    const e = env();
+    const url = await socketUrl(e, { path, token });
+    const { server, upstream } = stubSockets();
+    vi.spyOn(console, "log").mockImplementation(() => {});
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    await worker.fetch(toRequest(url), e);
+    e.KEYS.get = async () => {
+      throw new Error("KV unavailable");
+    };
+
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(server.closed).toEqual({ code: 1008, reason: KEY_UNCHECKED_REASON });
+    expect(upstream.closed.code).toBe(1000);
+  });
+
+  it.each([
     ["ElevenLabs", "/agent/token", "vibe_el", upgrade, "elevenlabs"],
     ["Deepgram", "/deepgram-token", "vibe_dg", dgUpgrade, "deepgram"],
   ])("a running %s conversation ends a few minutes after its key expires", async (_, path, token, toRequest, engine) => {
@@ -913,6 +1013,26 @@ describe("a running conversation, rechecked", () => {
     expect(server.closed, "inside the grace after the expiry").toBeNull();
     await vi.advanceTimersByTimeAsync(60_000);
     expect(server.closed).toEqual({ code: 1008, reason: KEY_EXPIRED_REASON });
+    expect(upstream.closed.code).toBe(1000);
+  });
+
+  it("a key that expires mid-conversation keeps the Deepgram ceiling: inside the grace the call ends on $5", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    const e = env();
+    e.KEYS.store.set(keyName("vibe_dg"), JSON.stringify({ engine: "deepgram", expiresAt: Date.now() + 2 * 60_000 }));
+    await spentOnVoice(e, "vibe_dg", VOICE_BUDGET_USD - 4 * DEEPGRAM_USD_PER_MINUTE);
+    const url = await socketUrl(e, { path: "/deepgram-token", token: "vibe_dg" });
+    const { server, upstream } = stubSockets();
+    vi.spyOn(console, "log").mockImplementation(() => {});
+    await worker.fetch(dgUpgrade(url), e);
+
+    await vi.advanceTimersByTimeAsync(3 * 60_000);
+    e.KEYS.store.delete(keyName("vibe_dg"));
+    expect((await voiceOf(e, "vibe_dg"))[0], "the expiry alarm keeps a running session").toMatchObject({ engine: "deepgram" });
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(server.closed, "four minutes of Deepgram were left").toBeNull();
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(server.closed, "the budget, not the grace, ends it").toEqual({ code: 1008, reason: VOICE_BUDGET_REASON });
     expect(upstream.closed.code).toBe(1000);
   });
 
