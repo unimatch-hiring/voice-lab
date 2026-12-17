@@ -80,7 +80,6 @@ function env(over = {}) {
   return {
     ALLOWED_ORIGINS: ORIGIN,
     ELEVENLABS_AGENT_ID: AGENT_ID,
-    ELEVENLABS_API_KEY: "el-test",
     AGENT_TICKET_SECRET: "ticket-secret",
     DEEPGRAM_API_KEY: DEEPGRAM_KEY,
     KEYS: {
@@ -149,30 +148,15 @@ function stubSocketPairs() {
     return pair;
   });
   vi.stubGlobal("Response", WorkersResponse);
-  const fetchSpy = vi.fn(async () => {
+  const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async () => {
     upstreams.push(new FakeSocket());
     return { status: 101, webSocket: upstreams.at(-1) };
   });
-  const signedUrlSpy = stubProviders(fetchSpy);
-  return { pairs, upstreams, fetchSpy, signedUrlSpy };
-}
-
-const SIGNED_URL = `wss://api.elevenlabs.io/v1/convai/conversation?agent_id=${AGENT_ID}&conversation_signature=sig_test`;
-
-/**
- * Routes the Worker's fetches: ElevenLabs' signed-URL API to `signedUrl`, every socket upgrade
- * to `upgrade`. Returns the signed-URL spy; `upgrade` records the upgrades alone.
- */
-function stubProviders(upgrade, signedUrl = async () => new Response(JSON.stringify({ signed_url: SIGNED_URL }))) {
-  const signedUrlSpy = vi.fn(signedUrl);
-  vi.spyOn(globalThis, "fetch").mockImplementation(async (url, init) =>
-    String(url).includes("/get-signed-url") ? signedUrlSpy(url, init) : upgrade(url, init),
-  );
-  return signedUrlSpy;
+  return { pairs, upstreams, fetchSpy };
 }
 
 /** The page's socket pair, and ElevenLabs answering the upgrade with `upstream`. */
-function stubSockets({ upstreamStatus = 101, signedUrl } = {}) {
+function stubSockets({ upstreamStatus = 101 } = {}) {
   const client = new FakeSocket();
   const server = new FakeSocket();
   const upstream = new FakeSocket();
@@ -180,13 +164,12 @@ function stubSockets({ upstreamStatus = 101, signedUrl } = {}) {
     return { 0: client, 1: server };
   });
   vi.stubGlobal("Response", WorkersResponse);
-  const fetchSpy = vi.fn(async () =>
+  const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async () =>
     upstreamStatus === 101
       ? { status: 101, webSocket: upstream }
       : new WorkersResponse("forbidden", { status: upstreamStatus }),
   );
-  const signedUrlSpy = stubProviders(fetchSpy, signedUrl);
-  return { client, server, upstream, fetchSpy, signedUrlSpy };
+  return { client, server, upstream, fetchSpy };
 }
 
 async function socketUrl(e = env(), { path = "/agent/token", token = "vibe_el" } = {}) {
@@ -370,33 +353,15 @@ describe("relaying the conversation", () => {
     return { ...sockets, response };
   }
 
-  it("connects to the agent by a signed URL it asks for with the API key, from the Origin on the allowlist", async () => {
-    const { fetchSpy, signedUrlSpy } = await connected();
-    const [asked, askInit] = signedUrlSpy.mock.calls[0];
-    expect(new URL(String(asked)).searchParams.get("agent_id")).toBe(AGENT_ID);
-    expect(new Headers(askInit.headers).get("xi-api-key")).toBe("el-test");
-
+  it("connects to the agent from the id in the secret and the Origin on the allowlist", async () => {
+    const { fetchSpy } = await connected();
     const [target, init] = fetchSpy.mock.calls[0];
     const url = new URL(String(target));
     const headers = new Headers(init.headers);
     expect(`${url.origin}${url.pathname}`).toBe("https://api.elevenlabs.io/v1/convai/conversation");
-    expect(url.searchParams.get("conversation_signature")).toBe("sig_test");
+    expect(url.searchParams.get("agent_id")).toBe(AGENT_ID);
     expect(headers.get("origin")).toBe("https://unimatch-hiring.github.io");
     expect(headers.get("upgrade")).toBe("websocket");
-  });
-
-  it.each([
-    ["refuses", async () => new Response("unauthorized", { status: 401 })],
-    ["answers without one", async () => new Response(JSON.stringify({}))],
-    ["is unreachable", async () => { throw new TypeError("fetch failed"); }],
-  ])("opens no connection to the agent when ElevenLabs %s a signed URL", async (_, signedUrl) => {
-    const url = await socketUrl();
-    const { server, fetchSpy } = stubSockets({ signedUrl });
-    vi.spyOn(console, "log").mockImplementation(() => {});
-    const r = await worker.fetch(upgrade(url), env());
-    expect(fetchSpy, "no bare agent_id connection either").not.toHaveBeenCalled();
-    expect(r.status).toBe(101);
-    expect(server.closed.code).toBe(1011);
   });
 
   it("passes the SDK's source and version on, and never the ticket", async () => {

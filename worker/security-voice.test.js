@@ -37,7 +37,6 @@ function env(record) {
   return {
     ALLOWED_ORIGINS: ORIGIN,
     ELEVENLABS_AGENT_ID: "agent_test",
-    ELEVENLABS_API_KEY: "el-test",
     AGENT_TICKET_SECRET: "ticket-secret",
     DEEPGRAM_API_KEY: "dg-test",
     KEYS: {
@@ -72,11 +71,7 @@ function stubSockets() {
   const upstream = new FakeSocket();
   vi.stubGlobal("WebSocketPair", function WebSocketPair() { return { 0: new FakeSocket(), 1: server }; });
   vi.stubGlobal("Response", WorkersResponse);
-  const fetchSpy = vi.fn(async () => ({ status: 101, webSocket: upstream }));
-  const signed = "wss://api.elevenlabs.io/v1/convai/conversation?agent_id=agent_test&conversation_signature=sig";
-  vi.spyOn(globalThis, "fetch").mockImplementation(async (url, init) =>
-    String(url).includes("/get-signed-url") ? new Response(JSON.stringify({ signed_url: signed })) : fetchSpy(url, init),
-  );
+  const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async () => ({ status: 101, webSocket: upstream }));
   return { server, upstream, fetchSpy };
 }
 

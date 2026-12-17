@@ -1,9 +1,9 @@
 /**
  * Both voice engines run through this Worker: the page holds a short-lived ticket, the
- * Worker holds the agent id and the provider keys. ElevenLabs is opened by a signed URL the
- * Worker fetches with its API key, so with authentication on the agent, knowing its id opens
- * nothing. Deepgram is told which models to run by the Worker, whatever the page asks for,
- * so a minute costs what we priced.
+ * Worker holds the agent id and the Deepgram key. ElevenLabs checks the Origin of the
+ * upgrade request against the agent's allowlist, and only a server can set that header, so
+ * the agent stays closed to anyone who merely learns its id. Deepgram is told which models
+ * to run by the Worker, whatever the page asks for, so a minute costs what we priced.
  */
 
 import { liveKeyById } from "./keys.js";
@@ -23,7 +23,7 @@ export const DEEPGRAM_SOCKET_PATH = "/deepgram/ws";
 export const TICKET_TTL_SECONDS = 60;
 /** The one host on the agent's allowlist. */
 export const AGENT_ORIGIN = "https://unimatch-hiring.github.io";
-const SIGNED_URL_API = "https://api.elevenlabs.io/v1/convai/conversation/get-signed-url";
+const UPSTREAM = "https://api.elevenlabs.io/v1/convai/conversation";
 const SUBPROTOCOL = "convai";
 /** What the SDK appends to the URL; it reaches ElevenLabs as if the page had connected. */
 const FORWARDED_QUERY = ["source", "version"];
@@ -56,7 +56,6 @@ const hmacKey = (secret) =>
 export function agentConfigMissing(env) {
   if (!env.AGENT_TICKET_SECRET) return "AGENT_TICKET_SECRET";
   if (!env.ELEVENLABS_AGENT_ID) return "ELEVENLABS_AGENT_ID";
-  if (!env.ELEVENLABS_API_KEY) return "ELEVENLABS_API_KEY";
   return null;
 }
 
@@ -174,6 +173,7 @@ async function relay(req, env, ctx, { json, refuse, log }, spec) {
   // Revoking a key also stops a ticket issued to it a few seconds earlier.
   const key = await liveKeyById(keyId, env);
   if (!key) return refuse("key_invalid", 401, "key is no longer valid");
+
   /** The page shows a close reason; a refused handshake would reach it as a bare 1006. */
   const closedAtOnce = (code, reason) => {
     const [client, server] = Object.values(new WebSocketPair());
@@ -220,12 +220,11 @@ async function relay(req, env, ctx, { json, refuse, log }, spec) {
   let upstream = null;
   let failure = "";
   try {
-    const target = await spec.target(query);
-    const r = await fetch(target, { headers: { upgrade: "websocket", ...spec.headers } });
+    const r = await fetch(spec.target(query), { headers: { upgrade: "websocket", ...spec.headers } });
     upstream = r.webSocket ?? null;
     if (!upstream) failure = `${spec.engine} refused the connection (${r.status})`;
-  } catch (error) {
-    failure = error instanceof UpstreamRefusal ? error.message : `${spec.engine} unreachable`;
+  } catch {
+    failure = `${spec.engine} unreachable`;
   }
   if (!upstream) {
     usage.end();
@@ -264,23 +263,6 @@ async function relay(req, env, ctx, { json, refuse, log }, spec) {
   return upgradeResponse(client, req, spec.subprotocol);
 }
 
-/** A refusal from the provider worth showing the page as is. */
-class UpstreamRefusal extends Error {}
-
-/**
- * A signed URL, fetched with our API key for every conversation, so the agent can require
- * authentication: its id and an Origin header, which any client can set, open nothing.
- */
-async function signedAgentUrl(env) {
-  const url = new URL(SIGNED_URL_API);
-  url.searchParams.set("agent_id", env.ELEVENLABS_AGENT_ID);
-  const r = await fetch(url.toString(), { headers: { "xi-api-key": env.ELEVENLABS_API_KEY } });
-  if (!r.ok) throw new UpstreamRefusal(`elevenlabs refused a signed url (${r.status})`);
-  const signed = (await r.json().catch(() => ({}))).signed_url;
-  if (typeof signed !== "string" || !/^wss?:\/\//.test(signed)) throw new UpstreamRefusal("elevenlabs sent no signed url");
-  return signed;
-}
-
 function conversationIdOf(data) {
   if (typeof data !== "string" || !data.includes("conversation_initiation_metadata")) return null;
   try {
@@ -302,9 +284,9 @@ export function handleAgentSocket(req, env, ctx, tools) {
     missing: agentConfigMissing,
     subprotocol: SUBPROTOCOL,
     headers: { origin: AGENT_ORIGIN, "sec-websocket-protocol": SUBPROTOCOL },
-    async target(query) {
-      const target = new URL(await signedAgentUrl(env));
-      target.protocol = "https:";
+    target(query) {
+      const target = new URL(UPSTREAM);
+      target.searchParams.set("agent_id", env.ELEVENLABS_AGENT_ID);
       for (const name of FORWARDED_QUERY) {
         if (query.has(name)) target.searchParams.set(name, query.get(name));
       }
