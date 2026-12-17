@@ -3,10 +3,11 @@ name: Deploy Worker
 # Separate from the Pages deploy on purpose: a change to the frontend has no business
 # redeploying the token minter, and the Worker holds the API keys.
 on:
-  workflow_run:
-    workflows: [CI]
+  push:
     branches: [main]
-    types: [completed]
+    paths:
+      - "worker/**"
+      - ".github/workflows/worker.yml"
   workflow_dispatch:
 
 permissions:
@@ -17,92 +18,54 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  deploy:
-    # `branches: [main]` above filters the branch of the run that triggered this one —
-    # and a fork's branch can be called main too. Without the two checks below, opening
-    # a pull request from a fork branch named main is enough to have this job check out
-    # that fork's commit and run it next to the Cloudflare token.
-    # The ref check is for a hand-started run: without it, "Run workflow" on any branch
-    # deploys that branch's unreviewed code. A workflow_run always carries main here.
-    if: >-
-      github.ref == 'refs/heads/main' &&
-      (github.event_name == 'workflow_dispatch' ||
-       (github.event.workflow_run.conclusion == 'success' &&
-        github.event.workflow_run.event != 'pull_request' &&
-        github.event.workflow_run.head_repository.full_name == github.repository))
+  test:
     runs-on: ubuntu-latest
-    # actions: read finds the last run that deployed, to diff against it.
-    permissions:
-      contents: read
-      actions: read
+    steps:
+      - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: block
+          allowed-endpoints: >
+            github.com:443
+            registry.npmjs.org:443
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # No `cache: npm`: a pull request can write the cache, and this job gates a deploy.
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: 24
+
+      - run: npm ci --ignore-scripts
+
+      - run: npx vitest run worker/
+
+  deploy:
+    needs: test
+    # A hand-started run on another branch would otherwise deploy that branch's unreviewed code.
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
     # The Cloudflare token belongs in this environment's secrets, limited to main: a
     # workflow pushed on another branch then cannot read it. Until it is moved there the
     # repository secret of the same name still reaches this job.
     environment: production
     steps:
       # This is the one job in the repository that runs with a credential, so nothing in it
-      # may talk anywhere else: the checkout and the GitHub API, Node's downloads for when
-      # the runner image lacks Node 24, npm for wrangler, and the Cloudflare API. A new
-      # endpoint fails the deploy loudly instead of carrying the token off.
+      # may talk anywhere else: the checkout, npm for wrangler, and the Cloudflare API. Node
+      # comes from the runner's tool cache. A new endpoint fails the deploy loudly instead of
+      # carrying the token off.
       - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
           egress-policy: block
           allowed-endpoints: >
             github.com:443
-            api.github.com:443
-            release-assets.githubusercontent.com:443
-            objects.githubusercontent.com:443
-            nodejs.org:443
             registry.npmjs.org:443
             api.cloudflare.com:443
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          # workflow_run defaults to the branch tip, which may already be a newer commit
-          # than the one CI passed on. Deploy exactly what was tested.
-          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
-          fetch-depth: 0
           persist-credentials: false
-
-      # Only the tip of main deploys. A re-run of an older run, or two CI runs finishing out
-      # of order, would otherwise put an older Worker over a newer one.
-      - name: Skip unless this is the tip of main
-        id: tip
-        run: |
-          git fetch -q --no-tags origin main
-          if [ "$(git rev-parse FETCH_HEAD)" = "$(git rev-parse HEAD)" ]; then
-            echo "current=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "current=false" >> "$GITHUB_OUTPUT"
-            echo "::notice::$(git rev-parse --short HEAD) is no longer the tip of main; the newer commit deploys itself."
-          fi
-
-      # Compared with the commit last deployed, not with HEAD~1: a push of several commits,
-      # or a deploy that failed, would otherwise leave a Worker change undeployed.
-      - name: Skip when the Worker did not change
-        id: changed
-        if: steps.tip.outputs.current == 'true'
-        env:
-          GH_TOKEN: ${{ github.token }}
-          EVENT: ${{ github.event_name }}
-        run: |
-          set -euo pipefail
-          # A hand-started run means "deploy now", whatever changed.
-          if [ "$EVENT" = "workflow_dispatch" ]; then
-            echo "run=true" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          base=$(.github/scripts/last-deployed-sha.sh "$GITHUB_REPOSITORY")
-          if [ -z "$base" ] || ! git cat-file -e "$base^{commit}" 2>/dev/null; then
-            echo "No deployed commit on record: deploying."
-            echo "run=true" >> "$GITHUB_OUTPUT"
-          elif git diff --quiet "$base" HEAD -- worker/; then
-            echo "worker/ is unchanged since ${base:0:7}."
-            echo "run=false" >> "$GITHUB_OUTPUT"
-          else
-            echo "worker/ changed since ${base:0:7}."
-            echo "run=true" >> "$GITHUB_OUTPUT"
-          fi
 
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
@@ -111,7 +74,6 @@ jobs:
       # Wrangler's own failure for a missing token is a wall of text at the end of a log
       # nobody opens. Say it here instead, with the fix.
       - name: Check the deploy credentials exist
-        if: steps.changed.outputs.run == 'true'
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: |
@@ -124,7 +86,7 @@ jobs:
               echo 'Create a token with **Workers Scripts: Edit**, then:'
               echo '```sh'
               echo 'gh secret set CLOUDFLARE_API_TOKEN --env production --repo unimatch-hiring/voice-lab'
-              echo 'gh run rerun --repo unimatch-hiring/voice-lab --workflow "Deploy Worker"'
+              echo 'gh workflow run worker.yml --repo unimatch-hiring/voice-lab --ref main'
               echo '```'
               echo
               echo 'Meanwhile it can be shipped by hand: `cd worker && npm ci --ignore-scripts && ./node_modules/.bin/wrangler deploy`.'
@@ -137,13 +99,10 @@ jobs:
       # hash, and are installed in a step that holds no secret. --ignore-scripts: no
       # dependency runs code at install time.
       - name: Install wrangler
-        if: steps.changed.outputs.run == 'true'
         working-directory: worker
         run: npm ci --ignore-scripts
 
-      # last-deployed-sha.sh finds deploys by this step's name.
       - name: Deploy
-        if: steps.changed.outputs.run == 'true'
         working-directory: worker
         env:
           # Scoped to Workers Scripts:Edit on one account — no DNS, no zones, no billing.
