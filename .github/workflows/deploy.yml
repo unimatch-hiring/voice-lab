@@ -30,6 +30,8 @@ jobs:
         github.event.workflow_run.event != 'pull_request' &&
         github.event.workflow_run.head_repository.full_name == github.repository))
     runs-on: ubuntu-latest
+    outputs:
+      current: ${{ steps.tip.outputs.current }}
     steps:
       # This job builds the code, so it is the one worth watching even though the
       # credential to publish now lives in the job below it.
@@ -45,18 +47,34 @@ jobs:
           fetch-depth: 2
           persist-credentials: false
 
+      # Only the tip of main publishes. A re-run of an older run, or two CI runs finishing
+      # out of order, would otherwise put an older site over a newer one.
+      - name: Skip unless this is the tip of main
+        id: tip
+        run: |
+          git fetch -q --no-tags --depth=1 origin main
+          if [ "$(git rev-parse FETCH_HEAD)" = "$(git rev-parse HEAD)" ]; then
+            echo "current=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "current=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::$(git rev-parse --short HEAD) is no longer the tip of main; the newer commit publishes itself."
+          fi
+
       # No `cache: npm` on purpose. The cache is writable from an ordinary pull
       # request and restored here, where the build output goes straight to the live
       # site — a cheap way to have a PR ship code it never got reviewed for. CI keeps
       # its cache; that job publishes nothing.
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        if: steps.tip.outputs.current == 'true'
         with:
           node-version: 24
 
       # Same reasoning as CI: no dependency here needs an install hook, so none runs.
       - run: npm ci --ignore-scripts
+        if: steps.tip.outputs.current == 'true'
 
       - run: npm run build
+        if: steps.tip.outputs.current == 'true'
         env:
           # The token-minter's address. A repository variable, not a secret: it ends
           # up in the bundle and is visible in the browser — the Worker is protected
@@ -64,6 +82,7 @@ jobs:
           VITE_WORKER_URL: ${{ vars.VITE_WORKER_URL }}
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: steps.tip.outputs.current == 'true'
         with:
           name: site
           path: dist
@@ -71,6 +90,7 @@ jobs:
 
   publish:
     needs: build
+    if: needs.build.outputs.current == 'true'
     runs-on: ubuntu-latest
     # The only job with a credential that writes. It never runs project code: it moves
     # files the build already produced.
