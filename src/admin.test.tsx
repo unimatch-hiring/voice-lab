@@ -32,4 +32,26 @@ describe("admin route", () => {
     expect((field as HTMLInputElement).value).toBe("40680429");
     expect(screen.getByRole("button", { name: /sign in/i }).hasAttribute("disabled")).toBe(false);
   });
+
+  it("shows the request label and sends the code with its request", async () => {
+    const spy = vi.spyOn(globalThis, "fetch").mockImplementation(async (url) => {
+      const path = new URL(String(url)).pathname;
+      if (path === "/admin/signin") return Response.json({ ok: true, request: "req-1", label: "K7QX" });
+      if (path === "/admin/verify") return Response.json({ session: "sess-1", device: "dev-1" });
+      return Response.json({ keys: [] });
+    });
+    render(<Admin />);
+
+    fireEvent.change(await screen.findByLabelText(/work email/i), {
+      target: { value: "admin@example.test" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /send me a code/i }));
+    fireEvent.change(await screen.findByLabelText(/code from slack/i), { target: { value: "40680429" } });
+    expect(screen.getByText("K7QX")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: /sign in/i }));
+
+    expect(await screen.findByRole("button", { name: /sign out/i })).toBeTruthy();
+    const verify = spy.mock.calls.find(([url]) => String(url).endsWith("/admin/verify"));
+    expect(JSON.parse(String(verify?.[1]?.body))).toMatchObject({ code: "40680429", request: "req-1" });
+  });
 });

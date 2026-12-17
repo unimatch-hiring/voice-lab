@@ -1,4 +1,5 @@
 import { guard } from "./guard.js";
+import { keysIssuedBy, revokeStoredKey } from "./keys.js";
 
 /**
  * Admin sign-in by a code sent over Slack.
@@ -52,8 +53,23 @@ const normalise = (email) => String(email ?? "").trim().toLowerCase();
  */
 export const ADMIN_PAGE_URL = "https://unimatch-hiring.github.io/voice-lab/?admin";
 
-/** Guard instance that throttles alerts across addresses; not an address, so no code lives there. */
+/** Guard instances that are not an address, so no code lives there: alert throttling and list removals. */
 const ALERTS_GUARD = "alerts";
+const ADMINS_GUARD = "admins";
+
+/** No 0/O or 1/I: the admin compares it by eye with the one in Slack. 32 symbols keep the bytes unbiased. */
+const LABEL_ALPHABET = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ";
+
+/** A short name for a sign-in request, shown on the page and in the DM, so the admin knows which code is theirs. */
+export async function requestLabel(request) {
+  const hex = await sha256(request);
+  return [0, 1, 2, 3].map((i) => LABEL_ALPHABET[parseInt(hex.slice(i * 2, i * 2 + 2), 16) % 32]).join("");
+}
+
+/** Per address and IP: keyed by the address alone, anyone could spend the admin's share. */
+const limitKey = async (email, ip) => `${email}:${await sha256(ip)}`;
+
+const deviceHash = async (device) => (typeof device === "string" && device ? sha256(device) : undefined);
 
 /**
  * How logs name an address: enough to match lines for one address, without writing down
@@ -156,27 +172,35 @@ async function later(ctx, work) {
 export async function requestCode(req, env, json, ctx) {
   const body = await req.json().catch(() => ({}));
   const email = normalise(body.email);
-  const same = () => json({ ok: true });
   const ip = clientIp(req);
   // Independent of the address, so answering it early discloses nothing about the list.
   if (!(await withinLimit(env.SIGNIN_IP_LIMIT, ip))) return json({ error: "too many requests" }, 429);
+  // Every caller gets a request token, listed or not: the code is bound to it, not to the IP.
+  const request = randomToken();
+  const label = await requestLabel(request);
+  const same = () => json({ ok: true, request, label });
   if (!email.includes("@")) return same();
 
   // Nothing is read before replying, not even the allowlist. A KV hit and a KV miss cost
   // measurably different amounts — 39ms against 102ms when this was measured — so a lookup
   // here hands out membership by the clock however identical the bodies are.
   const issue = async () => {
-    if (!(await withinLimit(env.SIGNIN_LIMIT, email))) return;
+    const device = await deviceHash(body.device);
+    // Keyed by address and IP, and a device the admin signed in from is exempt: a stranger
+    // spending this limit cannot drop the admin's own requests.
+    const known = device !== undefined && (await guard(env, email, "knows", { device })).known;
+    if (!known && !(await withinLimit(env.SIGNIN_LIMIT, await limitKey(email, ip)))) return;
 
     const slackId = await env.KEYS.get(`admin:${email}`);
     if (!slackId) return;
 
     const code = digits(CODE_DIGITS);
-    // The guard keeps a hash: reading its storage must not be enough to sign in.
-    // The caps count per source, so a stranger asking for someone's codes spends only their own.
+    // The guard keeps hashes: reading its storage must not be enough to sign in.
     const result = await guard(env, email, "issue", {
       hash: await sha256(`${email}:${code}`),
+      request: await sha256(request),
       source: await sha256(ip),
+      device,
     });
     if (!result.issued) console.warn("signin code refused", { email: await emailTag(email), ip, reason: result.reason });
     if (result.alert) {
@@ -186,7 +210,9 @@ export async function requestCode(req, env, json, ctx) {
       await slackDm(
         env,
         slackId,
-        `voice-lab admin code: *${code}*\nGood for 10 minutes.\nEnter it only at ${ADMIN_PAGE_URL} — nowhere else.`,
+        `voice-lab admin code: *${code}* for request *${label}*\n` +
+          `Check that the sign-in page shows request ${label}. Good for 10 minutes.\n` +
+          `Enter it only at ${ADMIN_PAGE_URL} — nowhere else.`,
       );
     }
   };
@@ -196,21 +222,27 @@ export async function requestCode(req, env, json, ctx) {
   return same();
 }
 
-/** Trades a correct code for a session. The code is single-use. */
+/**
+ * Trades a correct code, with the request token it was sent for, for a session. The code is
+ * single-use. The device token that comes with the session only lifts limits on asking for
+ * codes next time; it opens nothing by itself.
+ */
 export async function verifyCode(req, env, json, ctx) {
   const body = await req.json().catch(() => ({}));
   const email = normalise(body.email);
   const code = String(body.code ?? "").trim();
   const ip = clientIp(req);
 
-  if (!(await withinLimit(env.VERIFY_IP_LIMIT, ip)) || !(await withinLimit(env.VERIFY_LIMIT, email))) {
+  if (!(await withinLimit(env.VERIFY_IP_LIMIT, ip)) || !(await withinLimit(env.VERIFY_LIMIT, await limitKey(email, ip)))) {
     console.warn("signin verify limited", { email: await emailTag(email), ip });
     return json({ error: "too many attempts" }, 429);
   }
 
+  const device = randomToken();
   const result = await guard(env, email, "verify", {
     hash: await sha256(`${email}:${code}`),
-    source: await sha256(ip),
+    request: await sha256(String(body.request ?? "")),
+    device: await sha256(device),
   });
   if (!result.ok) {
     console.warn("signin verify failed", { email: await emailTag(email), ip, reason: result.reason });
@@ -235,7 +267,7 @@ export async function verifyCode(req, env, json, ctx) {
     JSON.stringify({ email, slack, issuedAt, expiresAt: issuedAt + SESSION_TTL_SECONDS * 1000 }),
     { expirationTtl: SESSION_TTL_SECONDS },
   );
-  return json({ session, email });
+  return json({ session, email, device });
 }
 
 /**
@@ -290,23 +322,34 @@ export async function addPerson(req, env, json) {
   // The address only names the person; this is where their code actually goes.
   if (!/^[UW][A-Z0-9]{6,}$/.test(slack)) return json({ error: "slack user id required" }, 400);
   await env.KEYS.put(`admin:${email}`, slack);
+  await guard(env, ADMINS_GUARD, "admitAdmin", { target: email });
   return json({ email, slack });
 }
 
 /**
  * Takes someone off the list. Never the caller and never the last one: an empty list locks
- * everyone out until someone with Cloudflare access writes an `admin:<email>` entry into KV.
+ * everyone out until someone with Cloudflare access writes an `admin:<email>` entry into KV
+ * (worker/README.md). The last-one check runs in one Durable Object, since KV's list lags.
+ *
+ * The keys the person minted are listed in the answer and revoked only on `revokeKeys`:
+ * revoking cuts the interviews running on them.
  */
-export async function removePerson(email, who, env, json) {
+export async function removePerson(email, who, env, json, { revokeKeys = false } = {}) {
   const target = normalise(email);
   const key = `admin:${target}`;
   if ((await env.KEYS.get(key)) === null) return json({ error: "no such person" }, 404);
   if (target === who) return json({ error: "you cannot remove yourself" }, 409);
   const { keys } = await env.KEYS.list({ prefix: "admin:" });
-  if (keys.length <= 1) return json({ error: "cannot remove the last admin" }, 409);
-  await env.KEYS.delete(key);
+  const listed = keys.map(({ name }) => name.slice("admin:".length));
+  if (!(await guard(env, ADMINS_GUARD, "dropAdmin", { target, listed })).ok) {
+    return json({ error: "cannot remove the last admin" }, 409);
+  }
+  // The marker goes first: if the steps after it fail, the person's sessions are dead already.
   // Kept as long as a session can live: past that, no session from before the removal is left.
   await env.KEYS.put(`${REMOVED_PREFIX}${target}`, String(Date.now()), { expirationTtl: SESSION_TTL_SECONDS });
+  await env.KEYS.delete(key);
   await guard(env, target, "forget");
-  return json({ removed: target });
+  const minted = await keysIssuedBy(target, env);
+  if (revokeKeys) await Promise.all(minted.map(({ id, name }) => revokeStoredKey(id, name, env)));
+  return json({ removed: target, keys: minted.map(({ id }) => id), keysRevoked: revokeKeys });
 }

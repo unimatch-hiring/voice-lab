@@ -141,17 +141,80 @@ export async function clearToken(): Promise<void> {
 }
 
 /**
- * The admin password, kept the same way and under the same key as the candidate token —
- * a reload mid-interview must not lock us out of the tool that issues the keys.
+ * The admin session lives in this tab only: memory, and sessionStorage so a reload
+ * mid-interview does not sign us out. Not IndexedDB or localStorage: every Pages site of the
+ * account shares this origin, and those would hand the session to any of them for hours.
  */
+const ADMIN_SESSION_KEY = "voice-lab.admin-session";
+let adminSession = "";
+
+function tabStorage(): Storage | null {
+  try {
+    return sessionStorage;
+  } catch {
+    return null;
+  }
+}
+
+/** Builds before this one kept the session in IndexedDB; it must not stay there. */
+async function eraseLegacyAdminBlob(): Promise<void> {
+  if (inMemoryOnly()) return;
+  try {
+    const db = await open();
+    try {
+      await tx(db, "readwrite", (s) => s.delete(ADMIN_BLOB_ID));
+    } finally {
+      db.close();
+    }
+  } catch {
+    // No database, nothing left behind.
+  }
+}
+
 export async function saveAdminToken(secret: string): Promise<void> {
-  await saveSecret(ADMIN_BLOB_ID, secret);
+  adminSession = secret;
+  if (inMemoryOnly()) return;
+  if (secret) tabStorage()?.setItem(ADMIN_SESSION_KEY, secret);
+  else tabStorage()?.removeItem(ADMIN_SESSION_KEY);
 }
 
 export async function loadAdminToken(): Promise<string> {
-  return loadSecret(ADMIN_BLOB_ID);
+  await eraseLegacyAdminBlob();
+  if (adminSession || inMemoryOnly()) return adminSession;
+  return tabStorage()?.getItem(ADMIN_SESSION_KEY) ?? "";
 }
 
 export async function clearAdminToken(): Promise<void> {
-  await saveSecret(ADMIN_BLOB_ID, "");
+  await saveAdminToken("");
+}
+
+/**
+ * The device token the Worker hands out with a session, per address. It is not a session:
+ * it only exempts this browser from the limits on asking for codes, so a stranger spending
+ * them cannot lock the admin out. Any page on the origin may read it, and gains no way in.
+ */
+const DEVICE_KEY = "voice-lab.admin-device";
+
+function devices(): Record<string, string> {
+  try {
+    const saved = JSON.parse(localStorage.getItem(DEVICE_KEY) ?? "{}");
+    return saved && typeof saved === "object" ? saved : {};
+  } catch {
+    return {};
+  }
+}
+
+export function loadAdminDevice(email: string): string {
+  if (inMemoryOnly()) return "";
+  const token = devices()[email.trim().toLowerCase()];
+  return typeof token === "string" ? token : "";
+}
+
+export function saveAdminDevice(email: string, token: string): void {
+  if (inMemoryOnly() || !token) return;
+  try {
+    localStorage.setItem(DEVICE_KEY, JSON.stringify({ ...devices(), [email.trim().toLowerCase()]: token }));
+  } catch {
+    // Storage refused: the browser just counts as a new device next time.
+  }
 }

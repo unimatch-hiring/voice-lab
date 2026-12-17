@@ -80,8 +80,12 @@ describe("admin client", () => {
 
 describe("sign-in by code", () => {
   it("asks for the code by email, so nothing has to be typed from another screen", async () => {
-    const fetchImpl = okJson({ ok: true });
-    await requestCode(URL_BASE, "someone@example.test", fetchImpl);
+    const fetchImpl = okJson({ ok: true, request: "req-1", label: "K7QX" });
+    await expect(requestCode(URL_BASE, "someone@example.test", "", fetchImpl)).resolves.toEqual({
+      ok: true,
+      request: "req-1",
+      label: "K7QX",
+    });
 
     expect(fetchImpl.mock.calls[0][0]).toBe(`${URL_BASE}/admin/signin`);
     expect(JSON.parse(String(fetchImpl.mock.calls[0][1]?.body))).toEqual({
@@ -89,22 +93,34 @@ describe("sign-in by code", () => {
     });
   });
 
-  it("returns the session the worker minted", async () => {
-    const fetchImpl = okJson({ session: "sess-1", email: "someone@example.test" });
-    await expect(verifyCode(URL_BASE, "someone@example.test", "123456", fetchImpl)).resolves.toBe(
-      "sess-1",
-    );
+  it("says which device asks, when this browser has signed in before", async () => {
+    const fetchImpl = okJson({ ok: true, request: "req-1", label: "K7QX" });
+    await requestCode(URL_BASE, "someone@example.test", "dev-1", fetchImpl);
+
+    expect(JSON.parse(String(fetchImpl.mock.calls[0][1]?.body)).device).toBe("dev-1");
+  });
+
+  it("sends the code with its request and returns the session and device the worker minted", async () => {
+    const fetchImpl = okJson({ session: "sess-1", email: "someone@example.test", device: "dev-1" });
+    await expect(
+      verifyCode(URL_BASE, "someone@example.test", "12345678", "req-1", fetchImpl),
+    ).resolves.toEqual({ session: "sess-1", device: "dev-1" });
+    expect(JSON.parse(String(fetchImpl.mock.calls[0][1]?.body))).toEqual({
+      email: "someone@example.test",
+      code: "12345678",
+      request: "req-1",
+    });
   });
 
   it("tells a wrong code apart from a broken worker", async () => {
     const rejected = vi.fn<typeof fetch>(async () => new Response("{}", { status: 401 }));
     await expect(
-      verifyCode(URL_BASE, "someone@example.test", "000000", rejected),
+      verifyCode(URL_BASE, "someone@example.test", "000000", "req-1", rejected),
     ).rejects.toBeInstanceOf(AdminUnauthorized);
 
     const broken = vi.fn<typeof fetch>(async () => new Response("{}", { status: 500 }));
     await expect(
-      verifyCode(URL_BASE, "someone@example.test", "000000", broken),
+      verifyCode(URL_BASE, "someone@example.test", "000000", "req-1", broken),
     ).rejects.not.toBeInstanceOf(AdminUnauthorized);
   });
 });

@@ -9,7 +9,7 @@ import {
   AGENT_SOCKET_PATH, DEEPGRAM_SOCKET_PATH, ENGINES, agentConfigMissing, deepgramConfigMissing, engineOf,
   handleAgentSocket, handleDeepgramSocket, issueTicket, socketUrl,
 } from "./agent.js";
-import { keyHint, keyName, keyNameById, liveKey, storedKeys } from "./keys.js";
+import { isRevoked, keyHint, keyName, keyNameById, liveKey, revokeStoredKey, storedKeys } from "./keys.js";
 import {
   CAPPED_ENGINE, VOICE_BUDGET_REASON, VOICE_BUDGET_USD, VOICE_METER_UNAVAILABLE, meterError,
   voiceLeftForNewConversation, voiceUsage,
@@ -125,7 +125,7 @@ async function issueInterviewKey(req, env, json, who) {
   // Worker still honours it.
   const ttlSeconds = Math.max(MIN_TTL_SECONDS, Math.round(hours * 3600));
   const hint = keyHint(token);
-  const record = { label, engine, budgetUsd, hint, issuedAt, expiresAt: issuedAt + ttlSeconds * 1000 };
+  const record = { label, engine, budgetUsd, hint, issuedAt, expiresAt: issuedAt + ttlSeconds * 1000, issuedBy: who };
   const id = await sha256(token);
 
   await env.KEYS.put(keyName(id), JSON.stringify(record), { expirationTtl: ttlSeconds });
@@ -145,12 +145,17 @@ async function setKeyEngine(id, req, env, json) {
   }
   const name = await keyNameById(id, env);
   const raw = name && (await env.KEYS.get(name));
-  if (!raw) return json({ error: "no such key" }, 404);
+  if (!raw || (await isRevoked(id, env))) return json({ error: "no such key" }, 404);
   const stored = JSON.parse(raw);
   const leftSeconds = Math.round(((stored.expiresAt ?? 0) - Date.now()) / 1000);
   if (leftSeconds < MIN_TTL_SECONDS) return json({ error: "key is about to expire" }, 409);
   const record = { ...stored, engine: body.engine };
   await env.KEYS.put(name, JSON.stringify(record), { expirationTtl: leftSeconds });
+  // A revoke that landed between the read and the write would otherwise be undone by it.
+  if (await isRevoked(id, env)) {
+    await env.KEYS.delete(name);
+    return json({ error: "no such key" }, 404);
+  }
   return json({ id, engine: record.engine });
 }
 
@@ -159,7 +164,7 @@ async function revokeKey(id, env, json) {
   // revocation that quietly did nothing would leave a working credential behind.
   const name = await keyNameById(id, env);
   if (!name) return json({ error: "no such key" }, 404);
-  await env.KEYS.delete(name);
+  await revokeStoredKey(id, name, env);
   return json({ revoked: id });
 }
 
@@ -175,6 +180,7 @@ async function listInterviewKeys(env, json) {
         id,
         hint: hint ?? stored.hint ?? "…",
         label: stored.label ?? "",
+        issuedBy: stored.issuedBy ?? "",
         engine: engineOf(stored.engine),
         issuedAt: stored.issuedAt ?? 0,
         expiresAt: stored.expiresAt ?? 0,
@@ -237,7 +243,7 @@ export default {
     if (path.startsWith("/admin/")) {
       if (!env.KEYS) return json({ error: "not found" }, 404);
       // Every admin call takes a named person who passed a code. There is no shared password:
-      // an empty list is seeded by hand in KV (removePerson in signin.js).
+      // an empty list is seeded by hand in KV (worker/README.md).
       const who = await sessionEmail(req, env);
       if (!who) return refuse("admin_unauthorized", 401, "nope");
 
@@ -246,7 +252,8 @@ export default {
         if (req.method === "POST") return addPerson(req, env, json);
       }
       if (req.method === "DELETE" && path.startsWith("/admin/people/")) {
-        return removePerson(decodeURIComponent(path.slice("/admin/people/".length)), who, env, json);
+        const revokeKeys = new URL(req.url).searchParams.get("keys") === "revoke";
+        return removePerson(decodeURIComponent(path.slice("/admin/people/".length)), who, env, json, { revokeKeys });
       }
 
       if (path.startsWith("/admin/keys")) {

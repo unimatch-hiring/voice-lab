@@ -604,6 +604,79 @@ describe("issuing interview keys", () => {
 
 });
 
+describe("who minted a key, and a revoke racing an engine switch", () => {
+  const mint = async (e, headers) => (await worker.fetch(req("/admin/keys", { headers, body: { hours: 4 } }), e)).json();
+  const canTalk = async (e, token) =>
+    (await worker.fetch(req("/agent/token", { headers: { "x-vibe-token": token } }), e)).status !== 401;
+
+  it("lists the admin who minted each key", async () => {
+    const e = env();
+    const headers = await signIn(e.KEYS, "minter@example.test");
+    await mint(e, headers);
+
+    const { keys } = await (await worker.fetch(req("/admin/keys", { method: "GET", headers }), e)).json();
+    expect(keys.filter((k) => k.issuedBy).map((k) => k.issuedBy)).toEqual(["minter@example.test"]);
+  });
+
+  it("removing an admin names their live keys and leaves them running, unless asked to revoke them", async () => {
+    stubElevenLabs();
+    const e = env();
+    await e.KEYS.put("admin:leaver@example.test", "U0LEAVER");
+    await putSession(e.KEYS, "session-leaver", "leaver@example.test", "U0LEAVER");
+    const key = await mint(e, { "x-admin-session": "session-leaver" });
+    const mine = await signIn(e.KEYS, "stays@example.test");
+
+    const kept = await (await worker.fetch(req("/admin/people/leaver%40example.test", { method: "DELETE", headers: mine }), e)).json();
+    expect(kept).toMatchObject({ keys: [key.id], keysRevoked: false });
+    expect(await canTalk(e, key.token), "an interview on it goes on").toBe(true);
+  });
+
+  it("removing an admin with keys=revoke revokes every key they minted", async () => {
+    stubElevenLabs();
+    const e = env();
+    await e.KEYS.put("admin:leaver@example.test", "U0LEAVER");
+    await putSession(e.KEYS, "session-leaver", "leaver@example.test", "U0LEAVER");
+    const theirs = await mint(e, { "x-admin-session": "session-leaver" });
+    const mine = await signIn(e.KEYS, "stays@example.test");
+    const own = await mint(e, mine);
+
+    const r = await worker.fetch(req("/admin/people/leaver%40example.test?keys=revoke", { method: "DELETE", headers: mine }), e);
+
+    expect(await r.json()).toMatchObject({ keys: [theirs.id], keysRevoked: true });
+    expect(await canTalk(e, theirs.token)).toBe(false);
+    expect(await canTalk(e, own.token), "other admins' keys stay").toBe(true);
+  });
+
+  it.each([
+    ["after the switch read the key", (name, id) => (k, n) => k === name && n === 2],
+    ["after the switch checked for a revoke", (name, id) => (k) => k === `revoked:${id}`],
+  ])("an engine switch does not bring back a key revoked %s", async (_, raceAt) => {
+    stubElevenLabs();
+    const e = env();
+    const headers = await signIn(e.KEYS);
+    const key = await mint(e, headers);
+    const name = `key2:${key.id}`;
+    const at = raceAt(name, key.id);
+    const get = e.KEYS.get;
+    const reads = new Map();
+    let raced = false;
+    e.KEYS.get = async (k) => {
+      const value = await get(k);
+      reads.set(k, (reads.get(k) ?? 0) + 1);
+      if (!raced && at(k, reads.get(k))) {
+        raced = true;
+        await worker.fetch(req(`/admin/keys/${key.id}`, { method: "DELETE", headers }), e);
+      }
+      return value;
+    };
+
+    await worker.fetch(req(`/admin/keys/${key.id}`, { method: "PATCH", headers, body: { engine: "deepgram" } }), e);
+
+    expect(raced).toBe(true);
+    expect(e.KEYS.store.has(name)).toBe(false);
+  });
+});
+
 describe("listing and revoking", () => {
   it("lists issued keys newest first", async () => {
     const e = env({
@@ -814,10 +887,17 @@ describe("signing in by code", () => {
     const ctx = fakeCtx();
     const listed = await askFor(LISTED, e, ctx);
     const stranger = await askFor("someone@example.com", e, ctx);
+    const shape = (body) => ({ ...body, request: body.request.length, label: body.label.length });
 
     expect(stranger.status).toBe(listed.status);
-    expect(await stranger.text()).toBe(await listed.text());
+    expect(shape(await stranger.json())).toEqual(shape(await listed.json()));
     await ctx.settle(); // deferred work outlives the test otherwise, and lands in the next one
+  });
+
+  it("hands every caller a request token too long to guess", async () => {
+    stubSlack();
+    const { request } = await (await askFor("someone@example.com", env(), fakeCtx())).json();
+    expect(request).toMatch(/^[0-9a-f]{48}$/);
   });
 
   it("touches no storage before replying, so the clock cannot read the list either", async () => {
@@ -887,11 +967,11 @@ describe("signing in by code", () => {
   async function signInFor(email, e) {
     const sent = stubSlack();
     const ctx = fakeCtx();
-    await askFor(email, e, ctx);
+    const { request } = await (await askFor(email, e, ctx)).json();
     await ctx.settle();
     const code = sent[0].text.match(/\d{8}/)[0];
-    const r = await worker.fetch(req("/admin/verify", { body: { email, code } }), e);
-    return { code, body: await r.json(), status: r.status };
+    const r = await worker.fetch(req("/admin/verify", { body: { email, code, request } }), e);
+    return { code, request, body: await r.json(), status: r.status };
   }
 
   it("trades a correct code for a session", async () => {
@@ -911,9 +991,9 @@ describe("signing in by code", () => {
   it("spends the code on first use, so a second try with it fails", async () => {
     const e = env();
     await e.KEYS.put(`admin:${LISTED}`, "U0ADMIN");
-    const { code } = await signInFor(LISTED, e);
+    const { code, request } = await signInFor(LISTED, e);
 
-    const again = await worker.fetch(req("/admin/verify", { body: { email: LISTED, code } }), e);
+    const again = await worker.fetch(req("/admin/verify", { body: { email: LISTED, code, request } }), e);
     expect(again.status).toBe(401);
   });
 
@@ -939,16 +1019,49 @@ describe("signing in by code", () => {
     await e.KEYS.put(`admin:${LISTED}`, "U0ADMIN");
     const sent = stubSlack();
     const ctx = fakeCtx();
-    await askFor(LISTED, e, ctx);
+    const { request } = await (await askFor(LISTED, e, ctx)).json();
     await ctx.settle();
     const code = sent[0].text.match(/\d{8}/)[0];
+    const wrong = code === "00000000" ? "00000001" : "00000000";
 
     for (let i = 0; i < 5; i++) {
-      await worker.fetch(req("/admin/verify", { body: { email: LISTED, code: "00000000" } }), e);
+      await worker.fetch(req("/admin/verify", { body: { email: LISTED, code: wrong, request } }), e);
     }
 
-    const honest = await worker.fetch(req("/admin/verify", { body: { email: LISTED, code } }), e);
+    const honest = await worker.fetch(req("/admin/verify", { body: { email: LISTED, code, request } }), e);
     expect(honest.status).toBe(401);
+  });
+
+  it("hands out a device token that opens nothing: not a session, and no way past a wrong code", async () => {
+    const e = env();
+    await e.KEYS.put(`admin:${LISTED}`, "U0ADMIN");
+    const { body } = await signInFor(LISTED, e);
+    expect(body.device).toMatch(/^[0-9a-f]{48}$/);
+    expect([...e.KEYS.store.values()].join(), "nothing stores it in the clear").not.toContain(body.device);
+
+    const asSession = await worker.fetch(req("/admin/keys", { method: "GET", headers: { "x-admin-session": body.device } }), e);
+    const sent = stubSlack();
+    const ctx = fakeCtx();
+    const { request } = await (await askFor(LISTED, e, ctx)).json();
+    await ctx.settle();
+    const code = sent[0].text.match(/\d{8}/)[0];
+    const wrong = code === "00000000" ? "00000001" : "00000000";
+    const guessed = await worker.fetch(req("/admin/verify", { body: { email: LISTED, code: wrong, request, device: body.device } }), e);
+
+    expect([asSession.status, guessed.status]).toEqual([401, 401]);
+  });
+
+  it("names the request in the DM by the label the page was given", async () => {
+    const sent = stubSlack();
+    const e = env();
+    await e.KEYS.put(`admin:${LISTED}`, "U0ADMIN");
+    const ctx = fakeCtx();
+
+    const { label } = await (await askFor(LISTED, e, ctx)).json();
+    await ctx.settle();
+
+    expect(label).toMatch(/^[2-9A-Z]{4}$/);
+    expect(sent[0].text).toContain(`request *${label}*`);
   });
 
   it("stops guessing when the rate limiter says to", async () => {
@@ -1004,12 +1117,25 @@ describe("limits per caller address", () => {
     expect((await guess("c@x.test", "198.51.100.2")).status).toBe(401);
   });
 
-  it("still limits by email when the guesses come from many addresses", async () => {
+  it("limits guesses at an address per IP, so a stranger's guesses do not spend the admin's share", async () => {
     const e = env({ VERIFY_LIMIT: fakeLimiter(1) });
     const guess = (ip) =>
       worker.fetch(req("/admin/verify", { body: { email: "a@x.test", code: "1" }, ip }), e);
     expect((await guess("198.51.100.1")).status).toBe(401);
-    expect((await guess("198.51.100.2")).status).toBe(429);
+    expect((await guess("198.51.100.1")).status).toBe(429);
+    expect((await guess("203.0.113.7")).status).toBe(401);
+  });
+
+  it("limits code requests for an address per IP, so a stranger's flood does not drop the admin's request", async () => {
+    const sent = stubSlack();
+    const e = env({ SIGNIN_LIMIT: fakeLimiter(1) });
+    await e.KEYS.put("admin:a@x.test", "U0ADMIN");
+    const ask = (ip) => worker.fetch(req("/admin/signin", { body: { email: "a@x.test" }, ip }), e);
+    await ask("198.51.100.1");
+    await ask("198.51.100.1");
+    await ask("203.0.113.7");
+    expect(sent.filter((m) => /\b\d{8}\b/.test(m.text))).toHaveLength(2);
+    expect([...e.SIGNIN_LIMIT.counts.keys()].join(), "the limiter never sees the IP itself").not.toContain("198.51.100.1");
   });
 });
 
@@ -1106,18 +1232,21 @@ describe("counting sign-in attempts", () => {
     return e;
   }
 
+  /** The request token of the last code asked for; verify() sends it unless told otherwise. */
+  let asked = "";
+
   /** Asks for a code and returns it; `sent` keeps every DM the bot was asked to send. */
   async function requestCode(e, sent) {
     const ctx = fakeCtx();
     const before = sent.length;
-    await worker.fetch(req("/admin/signin", { body: { email: LISTED } }), e, ctx);
+    asked = (await (await worker.fetch(req("/admin/signin", { body: { email: LISTED } }), e, ctx)).json()).request;
     await ctx.settle();
     const dm = sent.slice(before).find((m) => /\d{8}/.test(m.text));
     return dm?.text.match(/\d{8}/)[0];
   }
 
   const verify = (e, code, ctx) =>
-    worker.fetch(req("/admin/verify", { body: { email: LISTED, code } }), e, ctx);
+    worker.fetch(req("/admin/verify", { body: { email: LISTED, code, request: asked } }), e, ctx);
 
   const alerts = (sent) => sent.filter((m) => m.text.includes("wrong sign-in codes"));
 
@@ -1213,12 +1342,27 @@ describe("counting sign-in attempts", () => {
     expect(raised).toHaveLength(2); // one DM per admin
   });
 
-  it("does not count guesses against an address that never had a code", async () => {
-    const e = env();
+  it("counts a guess at an unlisted address the way it counts one at a listed address", async () => {
+    const e = await listed();
+    const sent = stubSlack();
+    await requestCode(e, sent);
+    const guessAt = (email) => worker.fetch(req("/admin/verify", { body: { email, code: "12345678", request: "x" } }), e);
+
+    await guessAt(LISTED);
+    await guessAt("nobody@x.test");
+
+    const written = (email) => ["codes", "failures"].filter((k) => e.GUARD.objects.get(email).store.get(k) !== undefined);
+    expect(written("nobody@x.test")).toEqual(["codes", "failures"]);
+    expect(written(LISTED)).toEqual(["codes", "failures"]);
+  });
+
+  it("raises no alert for guesses at an address that was never sent a code: the alert would carry any text typed", async () => {
+    const e = await listed();
+    const sent = stubSlack();
     for (let i = 0; i < ALERT_THRESHOLD + 2; i++) {
       await worker.fetch(req("/admin/verify", { body: { email: "nobody@x.test", code: "1" } }), e);
     }
-    expect(e.GUARD.objects.get("nobody@x.test").store.get("failures")).toBeUndefined();
+    expect(alerts(sent)).toEqual([]);
   });
 
   /** Like requestCode above, from a given address. */
@@ -1500,6 +1644,53 @@ describe("removing admins", () => {
     await e.KEYS.put("admin:other@example.com", "U0OTHER");
 
     expect((await remove("other@example.com", headers, e)).status).toBe(200);
+  });
+
+  it("keeps the last admin on the list when two admins remove each other and KV still shows both", async () => {
+    const e = env();
+    await e.KEYS.put("admin:a@example.test", "U0AAAAAA");
+    await e.KEYS.put("admin:b@example.test", "U0BBBBBB");
+    await putSession(e.KEYS, "session-a", "a@example.test", "U0AAAAAA");
+    await putSession(e.KEYS, "session-b", "b@example.test", "U0BBBBBB");
+    // Like KV seen from another location: reads lag the writes made a moment ago.
+    const snapshot = new Map(e.KEYS.store);
+    e.KEYS.get = async (k) => snapshot.get(k) ?? null;
+    e.KEYS.list = async ({ prefix }) => ({ keys: [...snapshot.keys()].filter((k) => k.startsWith(prefix)).map((name) => ({ name })) });
+
+    const first = await remove("b@example.test", { "x-admin-session": "session-a" }, e);
+    const second = await remove("a@example.test", { "x-admin-session": "session-b" }, e);
+
+    expect([first.status, second.status]).toEqual([200, 409]);
+    expect(e.KEYS.store.has("admin:a@example.test")).toBe(true);
+  });
+
+  it("counts a person put back on the list at once, though KV's list may not show them yet", async () => {
+    const e = env();
+    const mine = await signIn(e.KEYS, "me@example.com");
+    await e.KEYS.put("admin:other@example.com", "U0OTHER");
+    await remove("other@example.com", mine, e);
+    await worker.fetch(req("/admin/people", { headers: mine, body: { email: "other@example.com", slack: "U0OTHER" } }), e);
+    vi.spyOn(Date, "now").mockReturnValue(Date.now() + 1000);
+    await putSession(e.KEYS, "session-other", "other@example.com", "U0OTHER");
+
+    expect((await remove("me@example.com", { "x-admin-session": "session-other" }, e)).status).toBe(200);
+  });
+
+  it("writes the removal marker before taking the person off the list, so a failed delete leaves no live session", async () => {
+    const e = env();
+    const headers = await signIn(e.KEYS, "me@example.com");
+    await e.KEYS.put("admin:other@example.com", "U0OTHER");
+    await putSession(e.KEYS, "session-other", "other@example.com", "U0OTHER");
+    const del = e.KEYS.delete;
+    e.KEYS.delete = async (k) => {
+      if (k.startsWith("admin:")) throw new Error("KV unavailable");
+      return del(k);
+    };
+
+    await remove("other@example.com", headers, e).catch(() => {});
+
+    const theirs = await worker.fetch(req("/admin/keys", { method: "GET", headers: { "x-admin-session": "session-other" } }), e);
+    expect(theirs.status).toBe(401);
   });
 });
 

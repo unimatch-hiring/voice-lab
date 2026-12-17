@@ -41,7 +41,8 @@ id = "5fc3e04365264ee897f5569ea3aafbbe"
 
 # Rate limits count per Cloudflare location and are permissive by design: they raise the
 # price of a script rather than cap it. The exact counting lives in AddressGuard below.
-# Sign-in, keyed by the address being signed into.
+# Sign-in, keyed by the address being signed into and the caller's IP, so a stranger cannot
+# spend the admin's share.
 [[ratelimits]]
 name = "SIGNIN_LIMIT"
 namespace_id = "1001"

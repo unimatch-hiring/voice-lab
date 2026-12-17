@@ -15,6 +15,7 @@ import {
   unusedEngine,
   verifyCode,
   withPending,
+  type CodeRequest,
   type InterviewKey,
   type IssuedKey,
   type Meter,
@@ -23,7 +24,13 @@ import {
 import { loadConfig } from "./lib/config";
 import { ENGINE_LABEL } from "./lib/engine";
 import type { Engine } from "./lib/pipeline/session";
-import { loadAdminToken, saveAdminToken, clearAdminToken } from "./lib/tokenStore";
+import {
+  loadAdminToken,
+  saveAdminToken,
+  clearAdminToken,
+  loadAdminDevice,
+  saveAdminDevice,
+} from "./lib/tokenStore";
 import "./scene/tokens.css";
 import "./admin.css";
 
@@ -41,6 +48,7 @@ export function Admin() {
   const [email, setEmail] = useState("");
   const [code, setCode] = useState("");
   const [codeSent, setCodeSent] = useState(false);
+  const [codeRequest, setCodeRequest] = useState<CodeRequest | null>(null);
   const [authed, setAuthed] = useState(false);
   const [keys, setKeys] = useState<InterviewKey[]>([]);
   const [error, setError] = useState<string | null>(null);
@@ -74,8 +82,7 @@ export function Admin() {
     [workerUrl, show],
   );
 
-  // The session survives a reload the same way the candidate token does — encrypted under
-  // a non-extractable key — so a refresh mid-interview does not lock us out of our own tool.
+  // The session survives a reload of this tab, so a refresh mid-interview does not lock us out.
   useEffect(() => {
     let alive = true;
     loadAdminToken().then((saved) => {
@@ -185,7 +192,7 @@ export function Admin() {
   const askCode = (e: React.FormEvent) => {
     e.preventDefault();
     run(async () => {
-      await requestCode(workerUrl, email);
+      setCodeRequest(await requestCode(workerUrl, email, loadAdminDevice(email)));
       setCodeSent(true);
     });
   };
@@ -194,10 +201,11 @@ export function Admin() {
   const enterCode = (e: React.FormEvent) => {
     e.preventDefault();
     run(async () => {
-      const granted = await verifyCode(workerUrl, email, code);
-      await saveAdminToken(granted);
-      setSession(granted);
-      await refresh(granted);
+      const granted = await verifyCode(workerUrl, email, code, codeRequest?.request ?? "");
+      saveAdminDevice(email, granted.device);
+      await saveAdminToken(granted.session);
+      setSession(granted.session);
+      await refresh(granted.session);
       setCode("");
     });
   };
@@ -243,6 +251,12 @@ export function Admin() {
               <button className="talk" type="submit" disabled={busy || code.length !== CODE_LENGTH}>
                 {busy ? "Checking…" : "Sign in"}
               </button>
+              {codeRequest?.label && (
+                <p className="admin-hint">
+                  This is request <b>{codeRequest.label}</b>. Use the code whose DM names the same
+                  request.
+                </p>
+              )}
               <p className="admin-hint">
                 If the address is on the list, the code is already in your DMs. Good for 10
                 minutes.{" "}
@@ -251,6 +265,7 @@ export function Admin() {
                   className="admin-linkish"
                   onClick={() => {
                     setCodeSent(false);
+                    setCodeRequest(null);
                     setCode("");
                   }}
                 >
@@ -415,7 +430,10 @@ function KeyRow({
       <td className="adm-who-c">
         <span className="adm-who">
           {k.label || "unnamed"}
-          <small>{formatIssued(k)}</small>
+          <small>
+            {formatIssued(k)}
+            {k.issuedBy && ` · by ${k.issuedBy}`}
+          </small>
         </span>
       </td>
       <td data-l="Key">
@@ -483,6 +501,7 @@ function KeyRow({
           className="adm-revoke"
           type="button"
           aria-label={`Revoke key for ${k.label || "unnamed"}`}
+          disabled={busy}
           onClick={onRevoke}
         >
           Revoke
