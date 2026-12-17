@@ -171,8 +171,9 @@ export function Admin() {
   const signOut = async () => {
     listVersion.current++;
     // Local state goes regardless: a Worker that cannot be reached must not keep us signed in here.
-    await createAdminClient(workerUrl, session).signOut().catch(() => undefined);
-    clearAdminToken();
+    const ended = await createAdminClient(workerUrl, session).signOut().then(() => true, () => false);
+    await clearAdminToken();
+    setError(ended ? null : "Signed out in this browser, but the server could not be reached: the session stays valid until it expires.");
     setAuthed(false);
     setSession("");
     pending.current = NO_PENDING;

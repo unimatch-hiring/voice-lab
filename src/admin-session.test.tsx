@@ -62,6 +62,30 @@ describe("signing out of the admin page", () => {
     expect(await screen.findByLabelText(/work email/i)).toBeTruthy();
     expect(cleared).toHaveBeenCalled();
   });
+
+  it("says the session is still alive on the server when the Worker could not end it", async () => {
+    worker((url) => {
+      if (url.endsWith("/admin/signout")) throw new TypeError("Failed to fetch");
+      return Response.json({ keys: [] });
+    });
+    render(<Admin />);
+
+    fireEvent.click(await screen.findByRole("button", { name: /sign out/i }));
+
+    expect(await screen.findByText(/server could not be reached/i)).toBeTruthy();
+  });
+
+  it("shows no such warning when the Worker ended the session", async () => {
+    worker((url) =>
+      url.endsWith("/admin/signout") ? Response.json({ ok: true }) : Response.json({ keys: [] }),
+    );
+    render(<Admin />);
+
+    fireEvent.click(await screen.findByRole("button", { name: /sign out/i }));
+
+    expect(await screen.findByLabelText(/work email/i)).toBeTruthy();
+    expect(screen.queryByText(/server could not be reached/i)).toBeNull();
+  });
 });
 
 describe("the key list", () => {
