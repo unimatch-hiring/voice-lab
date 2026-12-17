@@ -192,7 +192,7 @@ export function Admin() {
   const askCode = (e: React.FormEvent) => {
     e.preventDefault();
     run(async () => {
-      setCodeRequest(await requestCode(workerUrl, email, loadAdminDevice(email)));
+      setCodeRequest(await requestCode(workerUrl, email, await loadAdminDevice(email)));
       setCodeSent(true);
     });
   };
@@ -202,7 +202,7 @@ export function Admin() {
     e.preventDefault();
     run(async () => {
       const granted = await verifyCode(workerUrl, email, code, codeRequest?.request ?? "");
-      saveAdminDevice(email, granted.device);
+      await saveAdminDevice(email, granted.device);
       await saveAdminToken(granted.session);
       setSession(granted.session);
       await refresh(granted.session);

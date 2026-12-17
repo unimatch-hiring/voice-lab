@@ -36,4 +36,6 @@ local store on your machine, and the deployed Worker never sees it.
 
 prints the Slack ID. Then open https://unimatch-hiring.github.io/voice-lab/?admin, ask for a code,
 and sign in. KV can take up to a minute to show a new entry everywhere; if no code arrives, wait
-and ask again. Once in, add the other admins from the page itself.
+and ask again. Once in, add yourself again and then the other admins with `POST /admin/people`
+(`{"email": "...", "slack": "U..."}`, admin session in `x-admin-session`): the Slack IDs that
+security alerts go to are kept apart from KV and learn of a person only through that call.

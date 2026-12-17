@@ -28,12 +28,14 @@ function store() {
     get: (k) => (data.has(k) ? structuredClone(data.get(k)) : undefined),
     put: (k, v) => void data.set(k, structuredClone(v)),
     delete: (k) => data.delete(k),
+    dump: () => Object.fromEntries(data),
   };
 }
 
 function fakeGuards() {
   const objects = new Map();
   return {
+    peek: (name) => objects.get(name)?.store.dump() ?? null,
     idFromName: (n) => n,
     get: (name) => {
       if (!objects.has(name)) objects.set(name, new AddressGuard({ storage: { kv: store() } }));
@@ -214,6 +216,53 @@ describe("a sign-in code bound to its request, not to an IP", () => {
     const again = await ask(e, ADMIN, sent, { ip: "2001:db8::9", device });
     expect(again.code).not.toBeNull();
     expect((await verifyCode(e, ADMIN, again.code, again.request, { ip: "2001:db8::9" })).status).toBe(200);
+  });
+
+  it("a device token stolen and used from another IP does not cut the admin off on their own device", async () => {
+    const sent = stubSlack();
+    const e = await twoAdmins();
+    const first = await ask(e, ADMIN, sent);
+    const { device } = await (await verifyCode(e, ADMIN, first.code, first.request)).json();
+
+    for (let i = 0; i < 12; i++) await ask(e, ADMIN, sent, { ip: STRANGER_IP, device });
+    for (let i = 0; i < CODES_PER_DAY_PER_ADDRESS; i++) await ask(e, ADMIN, sent, { ip: `198.51.100.${i + 1}` });
+    e.SIGNIN_LIMIT = { limit: async () => ({ success: false }) };
+
+    expect((await ask(e, ADMIN, sent, { ip: STRANGER_IP, device })).code, "the thief's IP is spent").toBeNull();
+    const mine = await ask(e, ADMIN, sent, { device });
+    expect(mine.code).not.toBeNull();
+    expect((await verifyCode(e, ADMIN, mine.code, mine.request)).status).toBe(200);
+  });
+});
+
+describe("a change of an admin's Slack ID", () => {
+  it("a code sent to the old Slack ID buys no session", async () => {
+    const sent = stubSlack();
+    const e = await twoAdmins();
+    const other = await signIn(e, OTHER, sent);
+    const { code, request } = await codeFor(e, ADMIN, sent);
+
+    expect((await addAs(e, other, ADMIN, "U0NEWSLACK")).status).toBe(200);
+
+    expect((await verifyCode(e, ADMIN, code, request)).status).toBe(401);
+    const fresh = await codeFor(e, ADMIN, sent);
+    expect(sent.at(-1).channel, "the next code goes to the new ID").toBe("U0NEWSLACK");
+    expect((await verifyCode(e, ADMIN, fresh.code, fresh.request)).status).toBe(200);
+  });
+});
+
+describe("verifying a code for something that is not an address", () => {
+  it.each(["admins", "alerts"])("leaves the %s guard untouched", async (name) => {
+    const sent = stubSlack();
+    const e = await twoAdmins();
+    const other = await signIn(e, OTHER, sent);
+    await removeAs(e, other, ADMIN);
+    const before = JSON.stringify(e.GUARD.peek(name));
+
+    const r = await verifyCode(e, name, "12345678", "x");
+
+    expect(r.status).toBe(401);
+    expect(JSON.stringify(e.GUARD.peek(name))).toBe(before);
   });
 });
 

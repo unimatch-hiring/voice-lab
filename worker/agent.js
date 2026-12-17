@@ -356,7 +356,11 @@ export function pinModels(settings) {
   const { provider: _provider, endpoint: _endpoint, functions, ...thinkRest } = think;
   // A function's own `endpoint` has Deepgram call any URL with our account; without it the page answers.
   const clientFunctions = Array.isArray(functions)
-    ? { functions: functions.map(({ name, description, parameters }) => ({ name, description, parameters })) }
+    ? {
+        functions: functions
+          .filter((f) => f && typeof f === "object")
+          .map(({ name, description, parameters }) => ({ name, description, parameters })),
+      }
     : {};
   const listen = agent.listen?.provider ?? {};
   return {

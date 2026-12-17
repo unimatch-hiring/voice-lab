@@ -11,8 +11,8 @@ vi.mock("./lib/tokenStore", () => ({
     cleared();
     return Promise.resolve();
   },
-  loadAdminDevice: () => "",
-  saveAdminDevice: () => {},
+  loadAdminDevice: async () => "",
+  saveAdminDevice: async () => {},
 }));
 
 const FULL_KEY = "vibe_0123456789abcdef0123456789abcdef0123456789abcdef";

@@ -563,6 +563,13 @@ describe("relaying a Deepgram conversation", () => {
     expect(sent.audio).toEqual(settings.audio);
   });
 
+  it("ignores function entries that are not objects instead of failing the call", async () => {
+    const { server, upstream } = await connected();
+    const think = { ...settings.agent.think, functions: [null, 7, { name: "now", endpoint: { url: "https://x.test" } }] };
+    server.receive(JSON.stringify({ ...settings, agent: { ...settings.agent, think } }));
+    expect(JSON.parse(upstream.sent[0]).agent.think.functions).toEqual([{ name: "now" }]);
+  });
+
   it("strips a function's endpoint, so Deepgram calls no URL of the page's choosing with our account", async () => {
     const { server, upstream } = await connected();
     const fn = {

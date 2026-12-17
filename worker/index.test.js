@@ -1328,7 +1328,58 @@ describe("counting sign-in attempts", () => {
 
       vi.setSystemTime(Date.UTC(2026, 0, 1, 0, 11));
       for (let i = 0; i <= ALERT_THRESHOLD; i++) await verify(e, "12345678");
-      expect(alerts(sent), "a new window, a new alert").toHaveLength(4);
+      expect(alerts(sent), "the same address, inside the hour").toHaveLength(2);
+
+      vi.setSystemTime(Date.UTC(2026, 0, 1, 1, 1));
+      for (let i = 0; i <= ALERT_THRESHOLD; i++) await verify(e, "12345678");
+      expect(alerts(sent), "a new hour, a new alert").toHaveLength(4);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("alerts once an hour and lists nothing in KV while one IP asks for an admin's code twice a minute", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      vi.setSystemTime(Date.UTC(2026, 0, 1));
+      const e = env();
+      const headers = await signIn(e.KEYS, "boss@example.test");
+      for (const [email, slack] of [[LISTED, "U0LISTED"], ["other@example.test", OTHER_ADMIN]]) {
+        await worker.fetch(req("/admin/people", { headers, body: { email, slack } }), e);
+      }
+      const list = vi.spyOn(e.KEYS, "list");
+      const sent = stubSlack();
+
+      for (let minute = 0; minute < 60; minute++) {
+        vi.setSystemTime(Date.UTC(2026, 0, 1, 0, minute));
+        await requestCodeFrom("198.51.100.9", e, sent);
+        vi.setSystemTime(Date.UTC(2026, 0, 1, 0, minute, 30));
+        await requestCodeFrom("198.51.100.9", e, sent);
+      }
+
+      const raised = sent.filter((m) => m.text.includes("sign-in code requests"));
+      expect(raised.map((m) => m.channel).sort(), "one alert: one DM per admin").toEqual(
+        ["U0ADMIN", "U0LISTED", OTHER_ADMIN].sort(),
+      );
+      expect(list).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("lists the admins in KV once at most, to learn whom to alert", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      const e = await listed();
+      const list = vi.spyOn(e.KEYS, "list");
+      const sent = stubSlack();
+      for (const hour of [0, 2]) {
+        vi.setSystemTime(Date.UTC(2026, 0, 1, hour));
+        for (let i = 0; i <= ALERT_THRESHOLD; i++) await requestCodeFrom(`198.51.100.${i + 1}`, e, sent);
+      }
+
+      expect(sent.filter((m) => m.text.includes("sign-in code requests"))).toHaveLength(4);
+      expect(list).toHaveBeenCalledTimes(1);
     } finally {
       vi.useRealTimers();
     }

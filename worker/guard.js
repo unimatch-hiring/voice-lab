@@ -15,7 +15,7 @@ export const CODE_TTL_MS = 10 * MINUTE;
 export const MAX_TRIES = 5;
 /**
  * Codes per address and source: a short window for a fat finger, a daily ceiling for a
- * script. Counted per source (a hashed IP, or a known device), otherwise anyone who knows
+ * script. Counted per source (a hashed IP, or a known device on that IP), otherwise anyone who knows
  * an admin's address could spend that admin's codes for the day.
  */
 export const CODE_LIMIT = 3;
@@ -33,22 +33,58 @@ export const ADMIN_REMOVAL_MEMORY_MS = 10 * MINUTE;
 /** Above this many wrong codes or code requests per window: a person burns a code at five. */
 export const ALERT_THRESHOLD = 10;
 export const ALERT_WINDOW_MS = 10 * MINUTE;
+const HOUR_MS = 60 * MINUTE;
+/** One alert per address an hour: a script without any secret would otherwise DM every admin every window. */
+export const ALERT_PER_ADDRESS_MS = HOUR_MS;
 
 /** Interview keys one admin may issue per hour: a day of interviews, not a stolen session's script. */
 export const KEYS_PER_HOUR = 30;
-const HOUR_MS = 60 * MINUTE;
 
 const recent = (stamps, now, window) => (stamps ?? []).filter((t) => now - t < window);
 
-/** Time between the last alert and now has to cover a whole window before the next one. */
-export function alertSlot(store, { now }) {
+function slot(store, now, every) {
   const last = store.get("alertedAt") ?? 0;
-  if (now - last < ALERT_WINDOW_MS) return { ok: false };
+  if (now - last < every) return false;
   store.put("alertedAt", now);
+  return true;
+}
+
+const unseeded = (contacts) => contacts === undefined || Object.keys(contacts).length === 0;
+
+/**
+ * The alert slot shared by all addresses, and whom to DM. `contacts` is null until filled from
+ * KV: admins added before this existed, or written into KV by hand, are known only to its list.
+ */
+export function alertSlot(store, { now }) {
+  if (!slot(store, now, ALERT_WINDOW_MS)) return { ok: false };
+  const contacts = store.get("contacts");
+  return { ok: true, contacts: unseeded(contacts) ? null : Object.values(contacts) };
+}
+
+/** Fills the admins' Slack IDs once; afterwards only addContact and dropContact change them. */
+export function seedContacts(store, { contacts }) {
+  if (unseeded(store.get("contacts"))) store.put("contacts", contacts);
   return { ok: true };
 }
 
-const shouldAlert = (store, count, now) => count > ALERT_THRESHOLD && alertSlot(store, { now }).ok;
+/** Not before the first seeding: one entry would stop it, and the admins only KV lists would get no alerts. */
+export function addContact(store, { email, slack }) {
+  const contacts = store.get("contacts");
+  if (unseeded(contacts)) return { ok: true, seeded: false };
+  store.put("contacts", { ...contacts, [email]: slack });
+  return { ok: true, seeded: true };
+}
+
+export function dropContact(store, { email }) {
+  const contacts = store.get("contacts");
+  if (!unseeded(contacts)) {
+    delete contacts[email];
+    store.put("contacts", contacts);
+  }
+  return { ok: true };
+}
+
+const shouldAlert = (store, count, now) => count > ALERT_THRESHOLD && slot(store, now, ALERT_PER_ADDRESS_MS);
 
 /** Each source's issue times over the last day; sources gone quiet are dropped. */
 function issuedBySource(store, now) {
@@ -79,13 +115,14 @@ export function knows(store, { device, now }) {
 }
 
 /** Records a code request; stores the new code's hash only if the address is under its caps. */
-export function issue(store, { hash, request, source = "unknown", device, now }) {
+export function issue(store, { hash, request, slack, source = "unknown", device, now }) {
   const requests = [...recent(store.get("requests"), now, ALERT_WINDOW_MS), now];
   store.put("requests", requests);
   const alert = shouldAlert(store, requests.length, now) ? requests.length : 0;
 
   const known = isKnown(store, device, now);
-  const by = known ? `device:${device}` : source;
+  // With the IP in it a stolen device token spends only its own IP's share, not the admin's.
+  const by = known ? `device:${device}:${source}` : source;
   const issued = recent(store.get("issued"), now, DAY_MS);
   const bySource = issuedBySource(store, now);
   const mine = bySource[by] ?? [];
@@ -94,7 +131,7 @@ export function issue(store, { hash, request, source = "unknown", device, now })
 
   store.put("issued", [...issued, now]);
   store.put("issuedBy", { ...bySource, [by]: [...mine, now] });
-  store.put("codes", { ...liveCodes(store, now), [request]: { hash, tries: 0, expiresAt: now + CODE_TTL_MS } });
+  store.put("codes", { ...liveCodes(store, now), [request]: { hash, slack, tries: 0, expiresAt: now + CODE_TTL_MS } });
   return { issued: true, alert };
 }
 
@@ -115,7 +152,7 @@ export function verify(store, { hash, request, device, now }) {
     delete codes[request];
     store.put("codes", codes);
     if (device) store.put("devices", { ...liveDevices(store, now), [device]: now });
-    return { ok: true, alert: 0 };
+    return { ok: true, slack: code.slack, alert: 0 };
   }
 
   const tries = code.tries + 1;
@@ -171,7 +208,7 @@ export function mint(store, { now }) {
   return { ok: true };
 }
 
-const OPS = { issue, verify, knows, forget, mint, alertSlot, dropAdmin, admitAdmin };
+const OPS = { issue, verify, knows, forget, mint, alertSlot, seedContacts, addContact, dropContact, dropAdmin, admitAdmin };
 
 /**
  * Plain class with a fetch handler rather than an RPC subclass: `DurableObject` comes from

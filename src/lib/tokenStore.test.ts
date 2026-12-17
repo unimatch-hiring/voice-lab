@@ -90,10 +90,21 @@ describe("the admin device token", () => {
     vi.stubEnv("VITE_PREVIEW", "");
     const { saveAdminDevice, loadAdminDevice } = await freshStore();
 
-    saveAdminDevice("Admin@Example.test", "dev-1");
+    await saveAdminDevice("Admin@Example.test", "dev-1");
 
-    expect(loadAdminDevice("admin@example.test")).toBe("dev-1");
-    expect(loadAdminDevice("other@example.test")).toBe("");
+    expect(await loadAdminDevice("admin@example.test")).toBe("dev-1");
+    expect(await loadAdminDevice("other@example.test")).toBe("");
+  });
+
+  test("names the address only by a hash, since every Pages site on the origin reads localStorage", async () => {
+    vi.stubEnv("VITE_PREVIEW", "");
+    const { saveAdminDevice } = await freshStore();
+
+    await saveAdminDevice("admin@example.test", "dev-1");
+
+    const stored = Object.keys(localStorage).map((k) => `${k}=${localStorage.getItem(k)}`).join("\n");
+    expect(stored).toContain("dev-1");
+    expect(stored).not.toMatch(/@|example/);
   });
 });
 

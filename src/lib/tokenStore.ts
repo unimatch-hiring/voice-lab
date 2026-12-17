@@ -204,16 +204,23 @@ function devices(): Record<string, string> {
   }
 }
 
-export function loadAdminDevice(email: string): string {
+/** Keyed by a hash: other Pages sites on this origin can read the storage, and need not learn who the admins are. */
+async function addressKey(email: string): Promise<string> {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(email.trim().toLowerCase()));
+  return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+export async function loadAdminDevice(email: string): Promise<string> {
   if (inMemoryOnly()) return "";
-  const token = devices()[email.trim().toLowerCase()];
+  const token = devices()[await addressKey(email)];
   return typeof token === "string" ? token : "";
 }
 
-export function saveAdminDevice(email: string, token: string): void {
+export async function saveAdminDevice(email: string, token: string): Promise<void> {
   if (inMemoryOnly() || !token) return;
+  const key = await addressKey(email);
   try {
-    localStorage.setItem(DEVICE_KEY, JSON.stringify({ ...devices(), [email.trim().toLowerCase()]: token }));
+    localStorage.setItem(DEVICE_KEY, JSON.stringify({ ...devices(), [key]: token }));
   } catch {
     // Storage refused: the browser just counts as a new device next time.
   }
