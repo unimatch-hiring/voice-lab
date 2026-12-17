@@ -42,26 +42,16 @@ export const KEYS_PER_HOUR = 30;
 
 const recent = (stamps, now, window) => (stamps ?? []).filter((t) => now - t < window);
 
-function slot(store, now, every) {
-  const last = store.get("alertedAt") ?? 0;
-  if (now - last < every) return false;
-  store.put("alertedAt", now);
-  return true;
-}
-
 const unseeded = (contacts) => contacts === undefined || Object.keys(contacts).length === 0;
 
-/**
- * The alert slot shared by all addresses, and whom to DM. `contacts` is null until filled from
- * KV: admins added before this existed, or written into KV by hand, are known only to its list.
- */
+/** The alert slot shared by all addresses, and whom to DM: address → Slack ID, empty until filled from KV. */
 export function alertSlot(store, { now }) {
-  if (!slot(store, now, ALERT_WINDOW_MS)) return { ok: false };
-  const contacts = store.get("contacts");
-  return { ok: true, contacts: unseeded(contacts) ? null : Object.values(contacts) };
+  if (now - (store.get("alertedAt") ?? 0) < ALERT_WINDOW_MS) return { ok: false };
+  store.put("alertedAt", now);
+  return { ok: true, contacts: store.get("contacts") ?? {} };
 }
 
-/** Fills the admins' Slack IDs once; afterwards only addContact and dropContact change them. */
+/** Fills the admins' Slack IDs while there are none; otherwise addContact and dropContacts change them. */
 export function seedContacts(store, { contacts }) {
   if (unseeded(store.get("contacts"))) store.put("contacts", contacts);
   return { ok: true };
@@ -75,16 +65,26 @@ export function addContact(store, { email, slack }) {
   return { ok: true, seeded: true };
 }
 
-export function dropContact(store, { email }) {
+export function dropContacts(store, { emails }) {
   const contacts = store.get("contacts");
   if (!unseeded(contacts)) {
-    delete contacts[email];
+    for (const email of emails) delete contacts[email];
     store.put("contacts", contacts);
   }
   return { ok: true };
 }
 
-const shouldAlert = (store, count, now) => count > ALERT_THRESHOLD && slot(store, now, ALERT_PER_ADDRESS_MS);
+/**
+ * Only checks the address's hourly slot. `alerted` spends it once the shared slot is granted,
+ * or an alert about one address would silence another's for an hour.
+ */
+const shouldAlert = (store, count, now) =>
+  count > ALERT_THRESHOLD && now - (store.get("alertedAt") ?? 0) >= ALERT_PER_ADDRESS_MS;
+
+export function alerted(store, { now }) {
+  store.put("alertedAt", now);
+  return { ok: true };
+}
 
 /** Each source's issue times over the last day; sources gone quiet are dropped. */
 function issuedBySource(store, now) {
@@ -208,7 +208,7 @@ export function mint(store, { now }) {
   return { ok: true };
 }
 
-const OPS = { issue, verify, knows, forget, mint, alertSlot, seedContacts, addContact, dropContact, dropAdmin, admitAdmin };
+const OPS = { issue, verify, knows, forget, mint, alertSlot, alerted, seedContacts, addContact, dropContacts, dropAdmin, admitAdmin };
 
 /**
  * Plain class with a fetch handler rather than an RPC subclass: `DurableObject` comes from

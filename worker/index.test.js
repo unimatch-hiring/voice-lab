@@ -1470,6 +1470,55 @@ describe("counting sign-in attempts", () => {
     }
   });
 
+  it("alerts an admin written by hand into a list emptied by hand, as worker/README.md describes", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      const e = await listed();
+      const sent = stubSlack();
+      const flood = async (email, minute) => {
+        vi.setSystemTime(Date.UTC(2026, 0, 1, 0, minute));
+        for (let i = 0; i <= ALERT_THRESHOLD; i++) await requestCodeFrom(`198.51.100.${i + 1}`, e, sent, email);
+      };
+      const raised = () => sent.filter((m) => m.text.includes("sign-in code requests"));
+      await flood(LISTED, 0);
+      expect(raised(), "the alerts guard now knows both admins").toHaveLength(2);
+
+      await e.KEYS.delete(`admin:${LISTED}`);
+      await e.KEYS.delete("admin:other@example.test");
+      await e.KEYS.put("admin:rescue@example.test", "U0RESCUE");
+      await flood("rescue@example.test", 11);
+
+      expect(raised().slice(2).map((m) => m.channel)).toEqual(["U0RESCUE"]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("still alerts about a second address once the window an alert about the first one took is over", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      const e = await listed();
+      const sent = stubSlack();
+      const attack = async (email, minute) => {
+        vi.setSystemTime(Date.UTC(2026, 0, 1, 0, minute));
+        await requestCodeFrom("203.0.113.7", e, sent, email);
+        for (let i = 0; i <= ALERT_THRESHOLD; i++) {
+          await worker.fetch(req("/admin/verify", { body: { email, code: "12345678" } }), e);
+        }
+      };
+      const about = (email) => alerts(sent).filter((m) => m.text.includes(` for ${email} `));
+
+      await attack(LISTED, 0);
+      await attack("other@example.test", 1);
+      expect(about("other@example.test"), "the shared window is taken").toHaveLength(0);
+
+      await attack("other@example.test", 11);
+      expect(about("other@example.test"), "one DM per admin").toHaveLength(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("sends the alert to the alert channel instead of every admin's DMs when one is set", async () => {
     const e = await listed();
     e.SLACK_ALERT_CHANNEL = "C0ALERTS";

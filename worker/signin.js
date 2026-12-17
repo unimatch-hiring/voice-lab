@@ -147,24 +147,36 @@ async function listedContacts(env) {
 }
 
 /**
+ * Whom to alert: the admins the alerts guard knows, read again from KV one by one. Entries
+ * deleted by hand drop out, and once none is left KV's list fills the guard again, so an
+ * admin written into an emptied list (worker/README.md) is alerted too.
+ */
+async function alertContacts(env, known) {
+  const emails = Object.keys(known);
+  const ids = await Promise.all(emails.map((email) => env.KEYS.get(`admin:${email}`)));
+  const gone = emails.filter((_, i) => ids[i] === null);
+  if (gone.length) await guard(env, ALERTS_GUARD, "dropContacts", { emails: gone });
+  if (gone.length < emails.length) return ids.filter(Boolean);
+  const listed = await listedContacts(env);
+  await guard(env, ALERTS_GUARD, "seedContacts", { contacts: listed });
+  return Object.values(listed);
+}
+
+/**
  * One alert per window across all addresses: a script working through the list would
  * otherwise send each admin one DM per address it tries. SLACK_ALERT_CHANNEL, when set,
  * takes the alert instead of every admin's DMs. The Slack IDs come from the alerts guard,
  * not a KV list: an alert anyone can trigger must not spend the list quota.
  */
-async function alertAdmins(env, text) {
+async function alertAdmins(env, email, text) {
   const slot = await guard(env, ALERTS_GUARD, "alertSlot");
   if (!slot.ok) return;
+  await guard(env, email, "alerted");
   if (env.SLACK_ALERT_CHANNEL) {
     await slackDm(env, env.SLACK_ALERT_CHANNEL, text);
     return;
   }
-  let ids = slot.contacts;
-  if (ids === null) {
-    const contacts = await listedContacts(env);
-    await guard(env, ALERTS_GUARD, "seedContacts", { contacts });
-    ids = Object.values(contacts);
-  }
+  const ids = await alertContacts(env, slot.contacts);
   await Promise.all(ids.map((id) => slackDm(env, id, text)));
 }
 
@@ -218,7 +230,7 @@ export async function requestCode(req, env, json, ctx) {
     });
     if (!result.issued) console.warn("signin code refused", { email: await emailTag(email), ip, reason: result.reason });
     if (result.alert) {
-      await alertAdmins(env, `voice-lab: ${result.alert} sign-in code requests for ${email} in 10 minutes, latest from ${ip}.`);
+      await alertAdmins(env, email, `voice-lab: ${result.alert} sign-in code requests for ${email} in 10 minutes, latest from ${ip}.`);
     }
     if (result.issued) {
       await slackDm(
@@ -263,7 +275,7 @@ export async function verifyCode(req, env, json, ctx) {
   if (!result.ok) {
     console.warn("signin verify failed", { email: await emailTag(email), ip, reason: result.reason });
     if (result.alert) {
-      await later(ctx, alertAdmins(env, `voice-lab: ${result.alert} wrong sign-in codes for ${email} in 10 minutes, latest from ${ip}.`));
+      await later(ctx, alertAdmins(env, email, `voice-lab: ${result.alert} wrong sign-in codes for ${email} in 10 minutes, latest from ${ip}.`));
     }
     return json({ error: BAD_CODE }, 401);
   }
@@ -369,7 +381,7 @@ export async function removePerson(email, who, env, json, { revokeKeys = false }
   await env.KEYS.put(`${REMOVED_PREFIX}${target}`, String(Date.now()), { expirationTtl: SESSION_TTL_SECONDS });
   await env.KEYS.delete(key);
   await guard(env, target, "forget");
-  await guard(env, ALERTS_GUARD, "dropContact", { email: target });
+  await guard(env, ALERTS_GUARD, "dropContacts", { emails: [target] });
   const minted = await keysIssuedBy(target, env);
   if (revokeKeys) await Promise.all(minted.map(({ id, name }) => revokeStoredKey(id, name, env)));
   return json({ removed: target, keys: minted.map(({ id }) => id), keysRevoked: revokeKeys });

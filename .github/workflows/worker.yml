@@ -7,6 +7,8 @@ on:
     branches: [main]
     paths:
       - "worker/**"
+      - "!worker/**/*.test.js"
+      - "!worker/README.md"
       - ".github/workflows/worker.yml"
   workflow_dispatch:
 
@@ -15,7 +17,7 @@ permissions:
 
 concurrency:
   group: worker
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   test:
@@ -32,7 +34,6 @@ jobs:
         with:
           persist-credentials: false
 
-      # No `cache: npm`: a pull request can write the cache, and this job gates a deploy.
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
           node-version: 24
@@ -46,9 +47,7 @@ jobs:
     # A hand-started run on another branch would otherwise deploy that branch's unreviewed code.
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    # The Cloudflare token belongs in this environment's secrets, limited to main: a
-    # workflow pushed on another branch then cannot read it. Until it is moved there the
-    # repository secret of the same name still reaches this job.
+    # The Cloudflare token is a secret of this environment, which deploys from main only.
     environment: production
     steps:
       # This is the one job in the repository that runs with a credential, so nothing in it

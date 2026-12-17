@@ -156,8 +156,9 @@ jobs:
             "$marker" "$BRANCH" "$PREVIEWS_URL" "$SLUG" "${GITHUB_SHA:0:7}")
 
           # The marker alone is not enough: anyone can post a comment that starts with it.
-          existing=$(gh api --paginate "repos/$REPO/issues/$pr/comments" \
-            --jq ".[] | select(.user.login == \"github-actions[bot]\" and (.body | startswith(\"$marker\"))) | .id" | head -n1)
+          ids=$(gh api --paginate "repos/$REPO/issues/$pr/comments" \
+            --jq ".[] | select(.user.login == \"github-actions[bot]\" and (.body | startswith(\"$marker\"))) | .id")
+          existing=${ids%%$'\n'*}
           if [ -n "$existing" ]; then
             gh api -X PATCH "repos/$REPO/issues/comments/$existing" -f body="$body" --silent
           else

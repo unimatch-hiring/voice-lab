@@ -106,6 +106,18 @@ describe("the admin device token", () => {
     expect(stored).toContain("dev-1");
     expect(stored).not.toMatch(/@|example/);
   });
+
+  test("drops entries an earlier build stored under the plain address", async () => {
+    vi.stubEnv("VITE_PREVIEW", "");
+    localStorage.setItem("voice-lab.admin-device", JSON.stringify({ "old@example.test": "dev-0" }));
+    const { saveAdminDevice } = await freshStore();
+
+    await saveAdminDevice("admin@example.test", "dev-1");
+
+    const saved = JSON.parse(localStorage.getItem("voice-lab.admin-device") ?? "{}");
+    expect(Object.keys(saved)).toHaveLength(1);
+    expect(Object.keys(saved)[0]).toMatch(/^[0-9a-f]{64}$/);
+  });
 });
 
 describe("a preview build", () => {

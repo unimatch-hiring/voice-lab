@@ -219,8 +219,10 @@ export async function loadAdminDevice(email: string): Promise<string> {
 export async function saveAdminDevice(email: string, token: string): Promise<void> {
   if (inMemoryOnly() || !token) return;
   const key = await addressKey(email);
+  // Entries an earlier build keyed by the plain address go.
+  const hashed = Object.fromEntries(Object.entries(devices()).filter(([k]) => /^[0-9a-f]{64}$/.test(k)));
   try {
-    localStorage.setItem(DEVICE_KEY, JSON.stringify({ ...devices(), [key]: token }));
+    localStorage.setItem(DEVICE_KEY, JSON.stringify({ ...hashed, [key]: token }));
   } catch {
     // Storage refused: the browser just counts as a new device next time.
   }
