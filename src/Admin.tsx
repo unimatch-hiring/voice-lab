@@ -30,6 +30,7 @@ import "./admin.css";
 const TTL_CHOICES = [2, 4, 8];
 /** Digits in the code the Worker sends; `CODE_DIGITS` in `worker/signin.js`. */
 const CODE_LENGTH = 8;
+const RETURN_REFRESH_MS = 30_000;
 
 /**
  * Issues the interview keys we hand candidates. Not linked from anywhere — but the
@@ -64,8 +65,12 @@ export function Admin() {
     setKeys(merged.keys);
   }, []);
 
+  /** When the list was last asked for in the background or at sign-in. */
+  const lastAsked = useRef(0);
+
   const refresh = useCallback(
     async (secret: string) => {
+      lastAsked.current = Date.now();
       const client = createAdminClient(workerUrl, secret);
       show(await client.list());
       setAuthed(true);
@@ -98,6 +103,7 @@ export function Admin() {
     const poll = async () => {
       if (polling.current) return;
       polling.current = true;
+      lastAsked.current = Date.now();
       const version = ++listVersion.current;
       try {
         const list = await createAdminClient(workerUrl, session).list();
@@ -108,29 +114,23 @@ export function Admin() {
         polling.current = false;
       }
     };
-    const tick = () => {
+    // Only a visible tab asks: each list costs a Worker KV list, 1000 a day on the free plan,
+    // and a tab forgotten in the background spent most of them.
+    const visible = () => document.visibilityState === "visible";
+    const id = setInterval(() => {
+      setNow(Date.now());
+      if (visible()) void poll();
+    }, 60_000);
+    // Coming back asks at once, but not more than every 30 s: flipping between the call and
+    // this tab would otherwise list on every flip.
+    const onVisibility = () => {
+      if (!visible() || Date.now() - lastAsked.current < RETURN_REFRESH_MS) return;
       setNow(Date.now());
       void poll();
     };
-    // Only a visible tab polls: each list costs Worker KV lists, 1000 a day on the free plan,
-    // and a tab forgotten in the background spent most of them.
-    let id: ReturnType<typeof setInterval> | undefined;
-    const start = () => {
-      id ??= setInterval(tick, 60_000);
-    };
-    const stop = () => {
-      clearInterval(id);
-      id = undefined;
-    };
-    const onVisibility = () => {
-      if (document.visibilityState !== "visible") return stop();
-      tick();
-      start();
-    };
-    if (document.visibilityState === "visible") start();
     document.addEventListener("visibilitychange", onVisibility);
     return () => {
-      stop();
+      clearInterval(id);
       document.removeEventListener("visibilitychange", onVisibility);
       listVersion.current++;
     };

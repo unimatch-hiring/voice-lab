@@ -116,7 +116,7 @@ describe("the key list", () => {
     beforeEach(() => {
       visibility = "visible";
       vi.spyOn(document, "visibilityState", "get").mockImplementation(() => visibility);
-      vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+      vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "Date"] });
     });
     afterEach(() => vi.useRealTimers());
 
@@ -126,7 +126,41 @@ describe("the key list", () => {
       await screen.findByText(LISTED.hint);
 
       setVisibility("hidden");
+      const beforeHiding = listCalls(spy).length;
       vi.advanceTimersByTime(10 * 60_000);
+      await new Promise((resolve) => setTimeout(resolve, 20));
+
+      expect(listCalls(spy).length - beforeHiding).toBe(0);
+    });
+
+    it("asks once for five quick returns in a row, not once per return", async () => {
+      const spy = worker();
+      render(<Admin />);
+      await screen.findByText(LISTED.hint);
+      setVisibility("hidden");
+      vi.advanceTimersByTime(5 * 60_000);
+      const beforeReturns = listCalls(spy).length;
+
+      for (let i = 0; i < 5; i++) {
+        setVisibility("visible");
+        // Lets each answer land, so an in-flight request is not what holds the next one back.
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        vi.advanceTimersByTime(2_000);
+        setVisibility("hidden");
+        vi.advanceTimersByTime(3_000);
+      }
+
+      expect(listCalls(spy).length - beforeReturns).toBe(1);
+    });
+
+    it("does not ask on a return within 30 s of the last answer", async () => {
+      const spy = worker();
+      render(<Admin />);
+      await screen.findByText(LISTED.hint);
+
+      setVisibility("hidden");
+      vi.advanceTimersByTime(20_000);
+      setVisibility("visible");
       await new Promise((resolve) => setTimeout(resolve, 20));
 
       expect(listCalls(spy)).toHaveLength(1);
@@ -152,6 +186,7 @@ describe("the key list", () => {
       render(<Admin />);
       await screen.findByText(LISTED.hint);
       setVisibility("hidden");
+      vi.advanceTimersByTime(5 * 60_000);
       setVisibility("visible");
       await waitFor(() => expect(listCalls(spy)).toHaveLength(2));
 
