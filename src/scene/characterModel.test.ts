@@ -174,3 +174,52 @@ test("teardown cancels timers and unsubscribes from the bus", () => {
   expect(changes).toEqual([]);
   expect(vi.getTimerCount()).toBe(0);
 });
+
+function answer(ms: number, kind: "rms" | "vad" | "volume", rms: number) {
+  for (let t = 0; t <= ms; t += 50) {
+    bus.emit({ type: "audio-level", kind, rms, at: performance.now() });
+    vi.advanceTimersByTime(50);
+  }
+}
+
+test.each([["rms", 0.04], ["volume", 0.15], ["vad", 0.8]] as const)(
+  "%s pauses trigger rare nods only during sustained confirmed answers", (kind, level) => {
+    stop();
+    const motion: { nodAt?: number } = {};
+    stop = observeCharacter(bus, () => {}, motion);
+    start("stt");
+    answer(2500, kind, level);
+    answer(200, kind, 0);
+    expect(motion.nodAt).toBeUndefined();
+    answer(800, kind, level);
+    answer(100, kind, 0);
+    expect(motion.nodAt).toBeUndefined();
+    answer(200, kind, 0);
+    const first = motion.nodAt;
+    expect(first).toBeDefined();
+    answer(3300, kind, level);
+    answer(200, kind, 0);
+    expect(motion.nodAt).toBe(first);
+    answer(8000, kind, level);
+    answer(200, kind, 0);
+    expect(motion.nodAt).toBeGreaterThan(first!);
+    start("playback");
+    expect(motion.nodAt).toBeUndefined();
+  },
+);
+
+test("a pending listener gesture is cancelled by a reply or renewed speech", () => {
+  stop();
+  const motion: { nodAt?: number } = {};
+  stop = observeCharacter(bus, () => {}, motion);
+  start("vad");
+  answer(3200, "volume", 0.25);
+  end("vad");
+  vi.advanceTimersByTime(100);
+  start("vad");
+  answer(200, "volume", 0.25);
+  end("vad");
+  start("llm");
+  vi.advanceTimersByTime(500);
+  expect(motion.nodAt).toBeUndefined();
+});

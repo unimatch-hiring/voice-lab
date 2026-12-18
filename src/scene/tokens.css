@@ -394,11 +394,24 @@ body {
   max-width: 384px;
 }
 
+.character-head,
+.character-armor,
 .character-eyes,
 .character-pose,
 .character-body {
   position: absolute;
   inset: 0;
+}
+
+/* Blend only at the neck. Keep the resting muzzle out of the underlay. */
+.character-armor {
+  background-size: cover;
+  clip-path: inset(54% 0 0);
+}
+
+.character-head {
+  transform-origin: 50% 54%;
+  mask-image: linear-gradient(black 56%, transparent 59%);
 }
 
 /* The collar lights share the sprites' coordinate system so they follow both transforms. */

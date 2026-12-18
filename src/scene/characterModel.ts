@@ -1,5 +1,6 @@
 import type { EventBus } from "../lib/events";
 import type { StageName } from "../lib/types";
+import { Listener, activity } from "./listener";
 
 export type CharacterState = "listening" | "attentive" | "thinking" | "speaking";
 
@@ -9,10 +10,21 @@ const THINK_MS = 300;
 const MAX_THINK_MS = 12_000;
 const MAX_ATTENTIVE_MS = 12_000;
 
-export function observeCharacter(bus: EventBus, onChange: (state: CharacterState) => void) {
+export interface CharacterMotion {
+  nodAt?: number;
+}
+
+export function observeCharacter(
+  bus: EventBus,
+  onChange: (state: CharacterState) => void,
+  motion: CharacterMotion = {},
+) {
+  const listener = new Listener(() => { motion.nodAt = performance.now(); });
   let state: CharacterState = "listening";
   let timer: ReturnType<typeof setTimeout> | undefined;
   let resetTimer: ReturnType<typeof setTimeout> | undefined;
+  let lastRenewal = -Infinity;
+  let sampled = false;
   let thinkAt: number | null = null;
   // ElevenLabs can report both signals for one phrase. Deepgram only opens STT.
   const speech = new Set<StageName>();
@@ -29,7 +41,13 @@ export function observeCharacter(bus: EventBus, onChange: (state: CharacterState
     onChange(next);
   }
 
+  function cancelGesture() {
+    listener.reset();
+    motion.nodAt = undefined;
+  }
+
   function reset(next: CharacterState = "listening") {
+    cancelGesture();
     speech.clear();
     show(next);
   }
@@ -47,7 +65,21 @@ export function observeCharacter(bus: EventBus, onChange: (state: CharacterState
   }
 
   const unsubscribe = bus.on((event) => {
-    if (event.type === "audio-level" || event.type === "llm-token") return;
+    if (event.type === "audio-level") {
+      if (speech.size && !document.hidden) {
+        sampled = true;
+        if (activity(event) >= 0.5) {
+          listener.voice();
+          // Renew attention during long answers only on fresh voice evidence.
+          if (state === "attentive" && event.at - lastRenewal >= 1000) {
+            lastRenewal = event.at;
+            clearTimeout(resetTimer);
+            resetTimer = setTimeout(reset, MAX_ATTENTIVE_MS);
+          }
+        } else listener.quiet();
+      }
+      return;
+    }
     if (event.type === "turn-start" || event.type === "stage-error") {
       reset();
       return;
@@ -66,6 +98,7 @@ export function observeCharacter(bus: EventBus, onChange: (state: CharacterState
     // A second transcript can arrive while the original LLM lane is still open.
     // Keep the current pose through a fast reply, including synthesis latency.
     if (event.type === "stt-result" || (event.type === "stage-start" && event.stage === "llm")) {
+      cancelGesture();
       speech.clear();
       waitForReply();
       return;
@@ -74,9 +107,15 @@ export function observeCharacter(bus: EventBus, onChange: (state: CharacterState
     if (event.type !== "stage-start" && event.type !== "stage-end") return;
     if (event.stage !== "vad" && event.stage !== "stt") return;
     if (event.type === "stage-start") {
+      if (!speech.size) {
+        sampled = false;
+        listener.voice();
+      }
       speech.add(event.stage);
       if (speech.size === 1) schedule("attentive", CONFIRM_MS);
     } else if (speech.delete(event.stage) && speech.size === 0) {
+      if (!sampled) listener.endLane();
+      listener.quiet();
       clearTimeout(timer);
       if (thinkAt !== null) waitForReply();
       else if (state === "attentive") schedule("listening", HOLD_MS);
@@ -90,6 +129,7 @@ export function observeCharacter(bus: EventBus, onChange: (state: CharacterState
   document.addEventListener("visibilitychange", onVisibilityChange);
   return () => {
     unsubscribe();
+    cancelGesture();
     clearTimeout(timer);
     clearTimeout(resetTimer);
     document.removeEventListener("visibilitychange", onVisibilityChange);

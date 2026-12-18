@@ -126,7 +126,7 @@ export class AgentSession implements VoiceSession {
       onVadScore: ({ vadScore }) => {
         this.vadScores = true;
         const at = performance.now();
-        this.deps.bus.emit({ type: "audio-level", rms: vadScore, at });
+        this.deps.bus.emit({ type: "audio-level", kind: "vad", rms: vadScore, at });
         const speech = vadScore >= VAD_SPEECH;
         if (speech && !this.vadOpen) {
           this.vadOpen = true;
@@ -218,6 +218,7 @@ export class AgentSession implements VoiceSession {
     if (this.speaking) return;
     const level = conversation.getInputVolume();
     const at = performance.now();
+    this.deps.bus.emit({ type: "audio-level", kind: "volume", rms: level, at });
     if (level >= MIC_SPEECH) {
       this.micQuietSince = null;
       if (!this.vadOpen) {

@@ -1,10 +1,10 @@
 import { useEffect, useRef } from "react";
-import { FRAME_KEYS, spriteOf } from "../lib/mouthFrames";
+import { FRAME_KEYS, MOUTH_SPRITES, spriteOf } from "../lib/mouthFrames";
 import { frameOf, step, INITIAL, type MouthState } from "../lib/mouthFrame";
 import { mouthLevel } from "../lib/mouthLevel";
 import { shapeOf } from "../lib/mouthShape";
 import { CharacterEyes } from "./CharacterEyes";
-import type { CharacterState } from "./characterModel";
+import type { CharacterMotion, CharacterState } from "./characterModel";
 
 /**
  * The character articulating the reply, driven by the sound actually leaving the
@@ -17,10 +17,12 @@ export type MouthSource = () => Uint8Array | null;
 
 interface MouthProps {
   source: MouthSource;
+  motion?: CharacterMotion;
   pose?: CharacterState | "ready" | "connecting";
 }
 
-export function Mouth({ source, pose }: MouthProps) {
+export function Mouth({ source, pose, motion }: MouthProps) {
+  const head = useRef<HTMLDivElement>(null);
   const frames = useRef(new Map<string, HTMLImageElement>());
 
   // The callback lives in a ref and the loop starts once. Depending on the prop
@@ -33,6 +35,7 @@ export function Mouth({ source, pose }: MouthProps) {
   read.current = source;
 
   useEffect(() => {
+    const reduced = window.matchMedia?.("(prefers-reduced-motion: reduce)");
     let raf = 0;
     let state: MouthState = INITIAL;
     let shown = "";
@@ -53,6 +56,19 @@ export function Mouth({ source, pose }: MouthProps) {
       const dt = Math.min(100, now - last);
       last = now;
 
+      if (document.hidden) return;
+      if (motion?.nodAt !== undefined) {
+        const phase = (now - motion.nodAt) / 460;
+        if (phase >= 1 || reduced?.matches) motion.nodAt = undefined;
+        else {
+          const dip = Math.sin(Math.PI * phase) ** 2;
+          head.current!.style.transform = `translateY(${dip * 1.4}%) scaleY(${1 - dip * 0.015})`;
+        }
+      }
+      if (motion?.nodAt === undefined && head.current!.style.transform) {
+        head.current!.style.transform = "";
+      }
+
       const spectrum = read.current();
       state = spectrum
         ? step(state, mouthLevel(spectrum), shapeOf(spectrum), dt)
@@ -65,6 +81,7 @@ export function Mouth({ source, pose }: MouthProps) {
     // defect as any other stuck mouth, so leaving is treated as the sound stopping.
     const onHidden = () => {
       if (document.visibilityState !== "hidden") return;
+      head.current!.style.transform = "";
       state = { ...INITIAL, shape: state.shape };
       show(frameOf(state));
       last = performance.now();
@@ -87,22 +104,26 @@ export function Mouth({ source, pose }: MouthProps) {
       <div className="mouth-stack" aria-label="Response articulation">
         <div className="character-pose">
           <div className="character-body">
-            {FRAME_KEYS.map((k) => (
-              <img
-                key={k}
-                ref={(el) => {
-                  if (el) frames.current.set(k, el);
-                  else frames.current.delete(k);
-                }}
-                src={`${import.meta.env.BASE_URL}${spriteOf(k)}`}
-                alt=""
-                draggable={false}
-                // Opacity is only ever 0 or 1. A partial value would composite one
-                // mouth over another, which is where the ghosting came from.
-                style={{ opacity: 0 }}
-              />
-            ))}
-            <CharacterEyes />
+            <div className="character-armor" aria-hidden="true"
+              style={{ backgroundImage: `url(${import.meta.env.BASE_URL}${MOUTH_SPRITES.rest})` }} />
+            <div ref={head} className="character-head" aria-hidden="true">
+              {FRAME_KEYS.map((k) => (
+                <img
+                  key={k}
+                  ref={(el) => {
+                    if (el) frames.current.set(k, el);
+                    else frames.current.delete(k);
+                  }}
+                  src={`${import.meta.env.BASE_URL}${spriteOf(k)}`}
+                  alt=""
+                  draggable={false}
+                  // Opacity is only ever 0 or 1. A partial value would composite one
+                  // mouth over another, which is where the ghosting came from.
+                  style={{ opacity: 0 }}
+                />
+              ))}
+              <CharacterEyes />
+            </div>
           </div>
         </div>
       </div>

@@ -40,5 +40,5 @@ export type PipelineEvent =
   | { type: "agent-reply"; text: string; at: number }
   // Input audio level, ~100 Hz. Emitted by capture with a live mic; offline there
   // are no such events and the scene shows 0.
-  | { type: "audio-level"; rms: number; at: number }
+  | { type: "audio-level"; rms: number; kind?: "vad" | "volume" | "rms"; at: number }
   | { type: "turn-end"; at: number; metrics: TurnMetrics };

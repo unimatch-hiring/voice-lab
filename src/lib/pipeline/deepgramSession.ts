@@ -103,7 +103,7 @@ export class DeepgramSession implements VoiceSession {
       await audio.start((pcm, rms) => {
         if (!this.ready) return;
         this.socket?.send(pcm);
-        this.deps.bus.emit({ type: "audio-level", rms, at: performance.now() });
+        this.deps.bus.emit({ type: "audio-level", kind: "rms", rms, at: performance.now() });
       });
       const { url } = await this.deps.transport.deepgramToken();
       await this.connect(url, audio);
