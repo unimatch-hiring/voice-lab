@@ -414,6 +414,17 @@ body {
   mask-image: linear-gradient(black 56%, transparent 59%);
 }
 
+/* A soft mask keeps the brow fur above the moving eyelids. */
+.character-brows {
+  position: absolute;
+  inset: 0;
+  background-size: cover;
+  mask-image:
+    radial-gradient(ellipse 8% 4% at 39% 30%, black 50%, transparent),
+    radial-gradient(ellipse 8% 4% at 61% 30%, black 50%, transparent);
+  transform: translateY(var(--brow-lift, 0%));
+}
+
 /* The collar lights share the sprites' coordinate system so they follow both transforms. */
 .character-body::after {
   content: "";

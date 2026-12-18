@@ -3,6 +3,7 @@ import { FRAME_KEYS, MOUTH_SPRITES, spriteOf } from "../lib/mouthFrames";
 import { frameOf, step, INITIAL, type MouthState } from "../lib/mouthFrame";
 import { mouthLevel } from "../lib/mouthLevel";
 import { shapeOf } from "../lib/mouthShape";
+import { SpeechMotion } from "../lib/speechMotion";
 import { CharacterEyes } from "./CharacterEyes";
 import type { CharacterMotion, CharacterState } from "./characterModel";
 
@@ -38,6 +39,7 @@ export function Mouth({ source, pose, motion }: MouthProps) {
     const reduced = window.matchMedia?.("(prefers-reduced-motion: reduce)");
     let raf = 0;
     let state: MouthState = INITIAL;
+    let speech: SpeechMotion | undefined;
     let shown = "";
     let last = performance.now();
 
@@ -57,22 +59,30 @@ export function Mouth({ source, pose, motion }: MouthProps) {
       last = now;
 
       if (document.hidden) return;
+      const spectrum = read.current();
+      const level = spectrum ? mouthLevel(spectrum) : null;
+      state = step(state, level, spectrum ? shapeOf(spectrum) : state.shape, dt);
+      if (level !== null && !reduced?.matches) {
+        speech ??= new SpeechMotion();
+        speech.step(level, dt);
+      } else speech = undefined;
+
+      let dip = 0;
       if (motion?.nodAt !== undefined) {
         const phase = (now - motion.nodAt) / 460;
         if (phase >= 1 || reduced?.matches) motion.nodAt = undefined;
-        else {
-          const dip = Math.sin(Math.PI * phase) ** 2;
-          head.current!.style.transform = `translateY(${dip * 1.4}%) scaleY(${1 - dip * 0.015})`;
-        }
+        else dip = Math.sin(Math.PI * phase) ** 2;
       }
-      if (motion?.nodAt === undefined && head.current!.style.transform) {
-        head.current!.style.transform = "";
+      const style = head.current!.style;
+      if (speech || dip) {
+        const beat = speech?.beat ?? 0;
+        const tilt = speech?.tilt ?? 0;
+        style.transform = `translateY(${(dip * 1.4 - beat * 0.72).toFixed(3)}%) rotate(${(tilt * 0.8).toFixed(3)}deg) scaleY(${1 - dip * 0.015})`;
+        style.setProperty("--brow-lift", `${(-beat * 0.48).toFixed(3)}%`);
+      } else if (style.transform) {
+        style.transform = "";
+        style.removeProperty("--brow-lift");
       }
-
-      const spectrum = read.current();
-      state = spectrum
-        ? step(state, mouthLevel(spectrum), shapeOf(spectrum), dt)
-        : step(state, null, state.shape, dt);
       show(frameOf(state));
     };
 
@@ -81,7 +91,9 @@ export function Mouth({ source, pose, motion }: MouthProps) {
     // defect as any other stuck mouth, so leaving is treated as the sound stopping.
     const onHidden = () => {
       if (document.visibilityState !== "hidden") return;
+      speech = undefined;
       head.current!.style.transform = "";
+      head.current!.style.removeProperty("--brow-lift");
       state = { ...INITIAL, shape: state.shape };
       show(frameOf(state));
       last = performance.now();
@@ -122,6 +134,8 @@ export function Mouth({ source, pose, motion }: MouthProps) {
                   style={{ opacity: 0 }}
                 />
               ))}
+              <div className="character-brows" aria-hidden="true"
+                style={{ backgroundImage: `url(${import.meta.env.BASE_URL}${MOUTH_SPRITES.rest})` }} />
               <CharacterEyes />
             </div>
           </div>

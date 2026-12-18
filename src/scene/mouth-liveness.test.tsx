@@ -138,3 +138,18 @@ test("exactly one frame is ever drawn", () => {
     frames.restore();
   }
 });
+
+test("head and brow movement share the single mouth sample per frame", () => {
+  const frames = frameRunner();
+  let reads = 0;
+  try {
+    const { container } = render(<Mouth source={() => { reads++; return LOUD; }} />);
+    frames.tick(14);
+    expect(reads).toBe(14);
+    const head = container.querySelector<HTMLElement>(".character-head")!;
+    expect(head.style.transform).toContain("rotate");
+    expect(head.style.getPropertyValue("--brow-lift")).toMatch(/^-/);
+  } finally {
+    frames.restore();
+  }
+});
