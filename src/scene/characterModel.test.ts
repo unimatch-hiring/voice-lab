@@ -300,3 +300,13 @@ test("streamed intent can change during the reply and is cleared on error", () =
   bus.emit({ type: "stage-error", stage: "playback", at: 1, message: "test" });
   expect(motion.expression).toBeUndefined();
 });
+
+test("a non-fatal error during a reply does not silence the mouth", () => {
+  // ElevenLabs reports server and client-tool errors while the reply keeps playing.
+  stop();
+  const motion: import("./characterModel").CharacterMotion = {};
+  stop = observeCharacter(bus, () => {}, motion);
+  start("playback");
+  bus.emit({ type: "stage-error", stage: "playback", at: 1, message: "Server error" });
+  expect(motion.handoff).not.toBe("cut");
+});

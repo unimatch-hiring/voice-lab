@@ -111,8 +111,9 @@ export function observeCharacter(
     // Both providers open the new capture turn synchronously after turn-end.
     if (event.type === "turn-start" && motion.handoff === "cut") return;
     if (event.type === "turn-start" || event.type === "stage-error") {
+      // No cut on stage-error: some are non-fatal and the reply keeps playing.
+      // A fatal one stops the session, and the source then returns null anyway.
       clearReply();
-      if (event.type === "stage-error") motion.handoff = "cut";
       reset();
       return;
     }
