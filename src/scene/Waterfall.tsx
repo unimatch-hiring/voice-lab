@@ -33,6 +33,9 @@ export function Waterfall({ bus, expanded = true }: { bus: EventBus; expanded?: 
     //
     // So under test this effect returns here and the loop never runs: assert on
     // `TurnModel`, which the subscription above feeds either way, not on the canvas.
+    // jsdom exposes the canvas element but has no 2D implementation. Calling its
+    // stub prints an error even though it returns null, so do not probe it.
+    if (typeof CanvasRenderingContext2D === "undefined") return;
     const ctx = canvas.getContext("2d", { alpha: false });
     if (!ctx) return;
     const model = modelRef.current;
