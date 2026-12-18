@@ -80,7 +80,7 @@ export function Mouth({ source, pose }: MouthProps) {
 
   return (
     <figure className="mouth-frame" data-state={pose}>
-      <figcaption aria-live="polite">
+      <figcaption aria-hidden="true">
         {pose === "attentive" ? "I hear you" : pose ?? "playback"}
       </figcaption>
       <div className="mouth-stack" aria-label="Response articulation">

@@ -332,6 +332,8 @@ body {
   .run { grid-template-columns: minmax(0, 1fr); }
 }
 
+/* The character is the playback stage, not a decoration parked underneath it, so
+   it sits inside the run as its own labelled panel. */
 .mouth-frame {
   margin: 0;
   display: flex;
@@ -444,6 +446,8 @@ body {
 
   /* Pausing preserves the exact inhale position when a conversation changes pace. */
   .mouth-frame[data-state] .character-body {
+    /* Keep the frame covered even when breathing pauses during a pose change. */
+    scale: 1.02;
     animation: breathe 15s ease-in-out infinite paused;
   }
 

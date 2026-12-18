@@ -6,10 +6,13 @@ export type CharacterState = "listening" | "attentive" | "thinking" | "speaking"
 const CONFIRM_MS = 90;
 const HOLD_MS = 450;
 const THINK_MS = 300;
+const MAX_THINK_MS = 12_000;
+const MAX_ATTENTIVE_MS = 12_000;
 
 export function observeCharacter(bus: EventBus, onChange: (state: CharacterState) => void) {
   let state: CharacterState = "listening";
   let timer: ReturnType<typeof setTimeout> | undefined;
+  let resetTimer: ReturnType<typeof setTimeout> | undefined;
   let thinkAt: number | null = null;
   // ElevenLabs can report both signals for one phrase. Deepgram only opens STT.
   const speech = new Set<StageName>();
@@ -18,6 +21,10 @@ export function observeCharacter(bus: EventBus, onChange: (state: CharacterState
     clearTimeout(timer);
     thinkAt = null;
     if (state === next) return;
+    // Rescheduling a reaction must not extend the current pose.
+    clearTimeout(resetTimer);
+    if (next === "thinking") resetTimer = setTimeout(reset, MAX_THINK_MS);
+    if (next === "attentive") resetTimer = setTimeout(reset, MAX_ATTENTIVE_MS);
     state = next;
     onChange(next);
   }
@@ -84,6 +91,7 @@ export function observeCharacter(bus: EventBus, onChange: (state: CharacterState
   return () => {
     unsubscribe();
     clearTimeout(timer);
+    clearTimeout(resetTimer);
     document.removeEventListener("visibilitychange", onVisibilityChange);
   };
 }

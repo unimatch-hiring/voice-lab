@@ -54,6 +54,31 @@ test("holds attention between words and while either speech signal is open", () 
   expect(changes).toEqual(["attentive", "listening"]);
 });
 
+test("attention expires after 12 seconds even if a speech signal stays open", () => {
+  start("vad");
+  vi.advanceTimersByTime(90);
+  vi.advanceTimersByTime(11_999);
+  expect(changes).toEqual(["attentive"]);
+  vi.advanceTimersByTime(1);
+  expect(changes).toEqual(["attentive", "listening"]);
+
+  // The stale VAD signal must not block the next utterance.
+  start("stt");
+  vi.advanceTimersByTime(90);
+  expect(changes.at(-1)).toBe("attentive");
+});
+
+test("thinking expires after 12 seconds even if the reply is still pending", () => {
+  start("llm");
+  vi.advanceTimersByTime(300);
+  vi.advanceTimersByTime(6_000);
+  bus.emit({ type: "stt-result", result: { text: "test", words: [] } });
+  vi.advanceTimersByTime(5_999);
+  expect(changes).toEqual(["thinking"]);
+  vi.advanceTimersByTime(1);
+  expect(changes).toEqual(["thinking", "listening"]);
+});
+
 test("a fast reply goes straight from attention to playback", () => {
   start("stt");
   vi.advanceTimersByTime(100);
@@ -94,7 +119,7 @@ test("waits for audible playback even if synthesis has already started", () => {
   expect(changes.at(-1)).toBe("thinking");
   start("playback");
   start("vad");
-  vi.advanceTimersByTime(500);
+  vi.advanceTimersByTime(12_000);
   expect(changes).toEqual(["attentive", "thinking", "speaking"]);
 });
 
