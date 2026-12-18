@@ -58,13 +58,21 @@ async function call(path, init = {}) {
   return r.json();
 }
 
-async function signIn(email) {
-  await call("/admin/signin", { method: "POST", body: JSON.stringify({ email }) });
-  const rl = createInterface({ input: process.stdin, output: process.stderr });
-  const code = (await rl.question("Code from Slack: ")).trim();
-  rl.close();
-  const { session } = await call("/admin/verify", { method: "POST", body: JSON.stringify({ email, code }) });
+/** The Worker accepts a code only together with the request it was sent for. */
+export async function signIn(email, call, ask) {
+  const { request, label } = await call("/admin/signin", { method: "POST", body: JSON.stringify({ email }) });
+  const code = (await ask(`Code from Slack for request ${label}: `)).trim();
+  const { session } = await call("/admin/verify", { method: "POST", body: JSON.stringify({ email, code, request }) });
   return session;
+}
+
+async function askStdin(prompt) {
+  const rl = createInterface({ input: process.stdin, output: process.stderr });
+  try {
+    return await rl.question(prompt);
+  } finally {
+    rl.close();
+  }
 }
 
 async function main() {
@@ -74,7 +82,7 @@ async function main() {
     console.error("usage: node scripts/audit-keys.mjs <work email>  (or set VOICE_LAB_ADMIN_SESSION)");
     process.exit(2);
   }
-  const session = given ?? (await signIn(email));
+  const session = given ?? (await signIn(email, call, askStdin));
   try {
     const { keys } = await call("/admin/keys", { headers: { "x-admin-session": session } });
     for (const line of auditLines(keys, Date.now())) console.log(line);
