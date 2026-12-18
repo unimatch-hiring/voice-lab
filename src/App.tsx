@@ -11,7 +11,7 @@ import { Recorder, fixtureFilename, toFixtureJson } from "./lib/recorder";
 import { Waterfall } from "./scene/Waterfall";
 import { StageBreakdown } from "./scene/StageBreakdown";
 import { Transcript } from "./scene/Transcript";
-import { Mouth } from "./scene/Mouth";
+import { Character } from "./scene/Character";
 import "./scene/tokens.css";
 
 /**
@@ -281,7 +281,7 @@ export function App() {
               {config.offline
                 ? "Paste the access token above to start talking."
                 : talking
-                  ? "Listening. Just speak; pauses end your turn."
+                  ? "Speak naturally. A pause ends your turn."
                   : endedBy === "agent"
                     ? "The agent ended the conversation. Start again whenever you like."
                     : "Step 2 — press it, allow the microphone, then just talk."}
@@ -303,7 +303,11 @@ export function App() {
               <Waterfall bus={bus} />
               <Transcript bus={bus} />
             </div>
-            <Mouth source={mouthSource} />
+            <Character
+              bus={bus}
+              source={mouthSource}
+              session={starting ? "connecting" : talking ? "active" : "ready"}
+            />
           </div>
 
           <StageBreakdown metrics={metrics} />

@@ -1,0 +1,23 @@
+import { useEffect, useState } from "react";
+import type { EventBus } from "../lib/events";
+import { observeCharacter, type CharacterState } from "./characterModel";
+import { Mouth, type MouthSource } from "./Mouth";
+
+interface CharacterProps {
+  bus: EventBus;
+  source: MouthSource;
+  session: "ready" | "connecting" | "active";
+}
+
+export function Character({ bus, source, session }: CharacterProps) {
+  const [state, setState] = useState<CharacterState>("listening");
+  // The greeting can start before the session's start promise resolves.
+  const connectedOrStarting = session !== "ready";
+
+  useEffect(() => {
+    setState("listening");
+    if (connectedOrStarting) return observeCharacter(bus, setState);
+  }, [bus, connectedOrStarting]);
+
+  return <Mouth source={source} pose={session === "active" ? state : session} />;
+}

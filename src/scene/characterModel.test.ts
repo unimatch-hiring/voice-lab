@@ -1,0 +1,176 @@
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { EventBus } from "../lib/events";
+import type { StageName } from "../lib/types";
+import { observeCharacter, type CharacterState } from "./characterModel";
+
+let bus: EventBus;
+let changes: CharacterState[];
+let stop: () => void;
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  bus = new EventBus();
+  changes = [];
+  stop = observeCharacter(bus, (state) => changes.push(state));
+});
+
+afterEach(() => {
+  stop();
+  vi.restoreAllMocks();
+  vi.useRealTimers();
+});
+
+function start(stage: StageName) {
+  bus.emit({ type: "stage-start", stage, at: performance.now() });
+}
+
+function end(stage: StageName) {
+  bus.emit({ type: "stage-end", stage, at: performance.now(), ttfbMs: 0 });
+}
+
+test("ignores mic levels and brief VAD spikes", () => {
+  bus.emit({ type: "audio-level", at: 0, rms: 1 });
+  start("vad");
+  vi.advanceTimersByTime(50);
+  end("vad");
+  vi.advanceTimersByTime(500);
+  expect(changes).toEqual([]);
+});
+
+test("holds attention between words and while either speech signal is open", () => {
+  start("vad");
+  vi.advanceTimersByTime(100);
+  expect(changes).toEqual(["attentive"]);
+  end("vad");
+  vi.advanceTimersByTime(350);
+  start("vad");
+  start("stt");
+  end("vad");
+  vi.advanceTimersByTime(1000);
+  end("stt");
+  vi.advanceTimersByTime(400);
+  expect(changes).toEqual(["attentive"]);
+  vi.advanceTimersByTime(100);
+  expect(changes).toEqual(["attentive", "listening"]);
+});
+
+test("attention expires after 12 seconds even if a speech signal stays open", () => {
+  start("vad");
+  vi.advanceTimersByTime(90);
+  vi.advanceTimersByTime(11_999);
+  expect(changes).toEqual(["attentive"]);
+  vi.advanceTimersByTime(1);
+  expect(changes).toEqual(["attentive", "listening"]);
+
+  // The stale VAD signal must not block the next utterance.
+  start("stt");
+  vi.advanceTimersByTime(90);
+  expect(changes.at(-1)).toBe("attentive");
+});
+
+test("thinking expires after 12 seconds even if the reply is still pending", () => {
+  start("llm");
+  vi.advanceTimersByTime(300);
+  vi.advanceTimersByTime(6_000);
+  bus.emit({ type: "stt-result", result: { text: "test", words: [] } });
+  vi.advanceTimersByTime(5_999);
+  expect(changes).toEqual(["thinking"]);
+  vi.advanceTimersByTime(1);
+  expect(changes).toEqual(["thinking", "listening"]);
+});
+
+test("a fast reply goes straight from attention to playback", () => {
+  start("stt");
+  vi.advanceTimersByTime(100);
+  end("stt");
+  start("llm");
+  vi.advanceTimersByTime(250);
+  end("llm");
+  start("tts");
+  start("playback");
+  vi.advanceTimersByTime(1000);
+  end("tts");
+  expect(changes).toEqual(["attentive", "speaking"]);
+  end("playback");
+  expect(changes.at(-1)).toBe("listening");
+});
+
+test("a brief VAD spike across the thinking threshold neither interrupts nor restarts the wait", () => {
+  start("llm");
+  vi.advanceTimersByTime(270);
+  start("vad");
+  vi.advanceTimersByTime(50);
+  expect(changes).toEqual([]);
+  end("vad");
+  vi.advanceTimersByTime(1);
+  expect(changes).toEqual(["thinking"]);
+});
+
+test("waits for audible playback even if synthesis has already started", () => {
+  start("vad");
+  vi.advanceTimersByTime(100);
+  start("llm");
+  end("vad");
+  end("llm");
+  start("tts");
+  vi.advanceTimersByTime(299);
+  expect(changes).toEqual(["attentive"]);
+  vi.advanceTimersByTime(1);
+  expect(changes.at(-1)).toBe("thinking");
+  start("playback");
+  start("vad");
+  vi.advanceTimersByTime(12_000);
+  expect(changes).toEqual(["attentive", "thinking", "speaking"]);
+});
+
+test.each(["vad", "stt"] as const)("%s cancels both pending and visible thinking", (stage) => {
+  start("llm");
+  vi.advanceTimersByTime(280);
+  start(stage);
+  vi.advanceTimersByTime(500);
+  expect(changes).toEqual(["attentive"]);
+  end(stage);
+  bus.emit({ type: "stt-result", result: { text: "test", words: [] } });
+  vi.advanceTimersByTime(300);
+  expect(changes.at(-1)).toBe("thinking");
+  start(stage);
+  vi.advanceTimersByTime(100);
+  expect(changes.at(-1)).toBe("attentive");
+});
+
+test("Deepgram barge-in starts listening to STT after playback ends", () => {
+  start("playback");
+  end("playback");
+  bus.emit({ type: "turn-start", at: 0 });
+  start("capture");
+  start("stt");
+  vi.advanceTimersByTime(100);
+  expect(changes).toEqual(["speaking", "listening", "attentive"]);
+});
+
+test("an error clears the current pose and pending reaction", () => {
+  start("vad");
+  vi.advanceTimersByTime(100);
+  start("llm");
+  bus.emit({ type: "stage-error", stage: "llm", at: 100, message: "test" });
+  vi.advanceTimersByTime(1000);
+  expect(changes).toEqual(["attentive", "listening"]);
+});
+
+test("hiding the page discards delayed reactions", () => {
+  start("llm");
+  vi.spyOn(document, "hidden", "get").mockReturnValue(true);
+  document.dispatchEvent(new Event("visibilitychange"));
+  start("vad");
+  vi.advanceTimersByTime(1000);
+  expect(changes).toEqual([]);
+});
+
+test("teardown cancels timers and unsubscribes from the bus", () => {
+  start("llm");
+  stop();
+  start("stt");
+  vi.advanceTimersByTime(1000);
+  expect(changes).toEqual([]);
+  expect(vi.getTimerCount()).toBe(0);
+});

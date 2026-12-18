@@ -9,6 +9,8 @@ import { TurnModel } from "../../scene/turnModel";
 const handlers: Record<string, (arg?: unknown) => void> = {};
 /** What the session asked the SDK for, so the handshake itself can be asserted on. */
 let startOptions: Record<string, unknown> = {};
+/** What the SDK's microphone analyser would read right now. */
+let inputVolume = 0;
 
 vi.mock("@elevenlabs/client", () => ({
   Conversation: {
@@ -20,13 +22,18 @@ vi.mock("@elevenlabs/client", () => ({
       return {
         endSession: async () => {},
         getOutputVolume: () => 0,
+        getInputVolume: () => inputVolume,
         getOutputByteFrequencyData: () => new Uint8Array(1024),
       };
     },
   },
 }));
 
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.useRealTimers();
+  inputVolume = 0;
+});
 
 const PROXY_URL = "wss://worker.test/agent/ws?ticket=t";
 
@@ -147,4 +154,52 @@ test("end to end is the turn's wall-clock time, not the sum of overlapping stage
   at(2000, () => handlers.onModeChange?.({ mode: "listening" } as never));
 
   expect(turns[0].totalMs).toBe(2000);
+});
+
+test("the candidate starting to talk opens the vad lane without detector scores", async () => {
+  // The live agent sends neither vad_score nor asr_initiation_metadata, so the character
+  // never saw speech begin: the microphone level is all the page has.
+  vi.useFakeTimers();
+  const { events } = await harness();
+
+  inputVolume = 0.3;
+  vi.advanceTimersByTime(100);
+
+  expect(lanes(events, "stage-start")).toContain("vad");
+});
+
+test("a pause between words keeps the vad lane open, silence closes it", async () => {
+  vi.useFakeTimers();
+  const { events } = await harness();
+
+  inputVolume = 0.3;
+  vi.advanceTimersByTime(100);
+  inputVolume = 0;
+  vi.advanceTimersByTime(150);
+  expect(lanes(events, "stage-end"), "a short pause").not.toContain("vad");
+
+  vi.advanceTimersByTime(400);
+  expect(lanes(events, "stage-end")).toContain("vad");
+});
+
+test("the microphone stands down once the agent sends detector scores", async () => {
+  vi.useFakeTimers();
+  const { events } = await harness();
+
+  handlers.onVadScore?.({ vadScore: 0.1 } as never);
+  inputVolume = 0.3;
+  vi.advanceTimersByTime(100);
+
+  expect(lanes(events, "stage-start")).not.toContain("vad");
+});
+
+test("the agent's own voice in the microphone is not the candidate speaking", async () => {
+  vi.useFakeTimers();
+  const { events } = await harness();
+
+  handlers.onModeChange?.({ mode: "speaking" } as never);
+  inputVolume = 0.3;
+  vi.advanceTimersByTime(100);
+
+  expect(lanes(events, "stage-start")).not.toContain("vad");
 });
