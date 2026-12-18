@@ -135,7 +135,8 @@
   flex: 1;
   height: 6px;
   border-radius: 3px;
-  background: var(--field);
+  /* --field is the light page tone: on the dark rack an empty track read as a full meter. */
+  background: var(--rack);
   border: 1px solid var(--rack-edge);
   overflow: hidden;
 }
