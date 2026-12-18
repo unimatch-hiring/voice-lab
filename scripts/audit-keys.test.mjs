@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { auditLines, concerns } from "./audit-keys.mjs";
+import { auditLines, concerns, signIn } from "./audit-keys.mjs";
 
 const NOW = 1_800_000_000_000;
 const HOUR = 3600_000;
@@ -34,5 +34,36 @@ describe("key audit", () => {
 
   it("says so when there is nothing live", () => {
     expect(auditLines([], NOW)).toEqual(["no live keys"]);
+  });
+});
+
+describe("email sign-in", () => {
+  const run = async () => {
+    const sent = [];
+    const asked = [];
+    const call = async (path, init) => {
+      sent.push([path, JSON.parse(init.body)]);
+      return path === "/admin/signin" ? { ok: true, request: "req-1", label: "AB12" } : { session: "sess-1" };
+    };
+    const session = await signIn("admin@example.com", call, async (prompt) => {
+      asked.push(prompt);
+      return " 123456 ";
+    });
+    return { session, sent, asked };
+  };
+
+  it("sends the code back with the request it was issued for", async () => {
+    const { sent } = await run();
+    expect(sent[1]).toEqual(["/admin/verify", { email: "admin@example.com", code: "123456", request: "req-1" }]);
+  });
+
+  it("names the request, so the admin can match the Slack message", async () => {
+    const { asked } = await run();
+    expect(asked[0]).toContain("AB12");
+  });
+
+  it("returns the session the Worker granted", async () => {
+    const { session } = await run();
+    expect(session).toBe("sess-1");
   });
 });
