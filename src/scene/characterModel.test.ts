@@ -148,7 +148,7 @@ test("Deepgram barge-in starts listening to STT after playback ends", () => {
   expect(changes).toEqual(["speaking", "listening", "attentive"]);
 });
 
-test("an error clears the current pose and pending reaction", () => {
+test("an error clears the current state and pending reaction", () => {
   start("vad");
   vi.advanceTimersByTime(100);
   start("llm");
@@ -173,4 +173,125 @@ test("teardown cancels timers and unsubscribes from the bus", () => {
   vi.advanceTimersByTime(1000);
   expect(changes).toEqual([]);
   expect(vi.getTimerCount()).toBe(0);
+});
+
+function answer(ms: number, kind: "rms" | "vad" | "volume", rms: number) {
+  for (let t = 0; t <= ms; t += 50) {
+    bus.emit({ type: "audio-level", kind, rms, at: performance.now() });
+    vi.advanceTimersByTime(50);
+  }
+}
+
+test("fresh speech renews attention, but silence still expires", () => {
+  start("stt");
+  answer(13_000, "rms", 0.04);
+  expect(changes).toEqual(["attentive"]);
+  answer(12_000, "rms", 0);
+  expect(changes).toEqual(["attentive", "listening"]);
+});
+
+test("only a confirmed interruption cuts playback and holds attention across turn-start", () => {
+  stop();
+  const motion: import("./characterModel").CharacterMotion = {};
+  stop = observeCharacter(bus, s => changes.push(s), motion);
+  const metrics = { stages: {}, totalMs: 0, llmTokens: 0, ttsChars: 0 };
+  start("playback");
+  answer(100, "vad", 1);
+  expect(motion.handoff).toBeUndefined();
+  end("playback");
+  bus.emit({ type: "turn-end", at: 150, interrupted: true, metrics });
+  bus.emit({ type: "turn-start", at: 150 });
+  expect(changes.at(-1)).toBe("attentive");
+  expect(motion.handoff).toBe("cut");
+  vi.advanceTimersByTime(500);
+  expect(changes.at(-1)).toBe("listening");
+  start("playback");
+  expect(motion.handoff).toBeUndefined();
+  end("playback");
+  bus.emit({ type: "turn-end", at: 650, metrics });
+  bus.emit({ type: "turn-start", at: 650 });
+  expect(motion.handoff).toBe("ease");
+  expect(changes.at(-1)).toBe("listening");
+});
+
+test("the microphone meter normalizes each source without opening a speech lane", () => {
+  stop();
+  const motion: import("./characterModel").CharacterMotion = {};
+  stop = observeCharacter(bus, () => {}, motion);
+  answer(50, "rms", 1);
+  expect(motion.input).toBe(1);
+  expect(changes).toEqual([]);
+  start("stt");
+  for (const [kind, level] of [["vad", 0.5], ["volume", 0.12], ["rms", 0.03]] as const) {
+    answer(50, kind, level);
+    expect(motion.input).toBeCloseTo(0.5);
+  }
+  answer(50, "rms", 0.9);
+  expect(motion.input).toBe(1);
+  start("playback");
+  answer(50, "vad", 1);
+  expect(motion.input).toBe(0);
+});
+
+test("a non-fatal error during a reply does not silence the mouth", () => {
+  // ElevenLabs reports server and client-tool errors while the reply keeps playing.
+  stop();
+  const motion: import("./characterModel").CharacterMotion = {};
+  stop = observeCharacter(bus, () => {}, motion);
+  start("playback");
+  bus.emit({ type: "stage-error", stage: "playback", at: 1, message: "Server error" });
+  expect(motion.handoff).not.toBe("cut");
+});
+
+test("sustained VAD bridges the gap before a late transcript and immediate playback", () => {
+  start("vad");
+  answer(1300, "volume", 0.15);
+  end("vad");
+  vi.advanceTimersByTime(500);
+  expect(changes).toEqual(["attentive"]);
+  vi.advanceTimersByTime(4700);
+  expect(changes).toEqual(["attentive", "thinking"]);
+  start("llm");
+  bus.emit({ type: "stt-result", result: { text: "Hello", words: [] } });
+  vi.advanceTimersByTime(41);
+  start("playback");
+  vi.advanceTimersByTime(1000);
+  expect(changes).toEqual(["attentive", "thinking", "speaking"]);
+});
+
+test("a short noise or a pause within a phrase does not trigger a thinking pose", () => {
+  start("vad");
+  answer(200, "vad", 1);
+  end("vad");
+  vi.advanceTimersByTime(1000);
+  expect(changes).toEqual(["attentive", "listening"]);
+  start("vad");
+  answer(1100, "vad", 1);
+  end("vad");
+  vi.advanceTimersByTime(450);
+  start("vad");
+  answer(500, "vad", 1);
+  expect(changes).toEqual(["attentive", "listening", "attentive"]);
+  end("vad");
+  vi.advanceTimersByTime(200);
+  start("playback");
+  vi.advanceTimersByTime(1000);
+  expect(changes.slice(-2)).toEqual(["attentive", "speaking"]);
+});
+
+test("a brief spike preserves the pause deadline and renewed speech cancels thinking", () => {
+  start("vad");
+  answer(1000, "volume", 0.16);
+  end("vad");
+  vi.advanceTimersByTime(100);
+  start("vad");
+  vi.advanceTimersByTime(40);
+  end("vad");
+  vi.advanceTimersByTime(509);
+  expect(changes).toEqual(["attentive"]);
+  vi.advanceTimersByTime(1);
+  expect(changes.at(-1)).toBe("thinking");
+  start("vad");
+  vi.advanceTimersByTime(100);
+  expect(changes.at(-1)).toBe("attentive");
 });

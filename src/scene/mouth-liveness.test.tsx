@@ -138,3 +138,74 @@ test("exactly one frame is ever drawn", () => {
     frames.restore();
   }
 });
+
+test("each frame uses a single sample and a complete portrait", () => {
+  const frames = frameRunner();
+  let reads = 0;
+  try {
+    const { container } = render(<Mouth source={() => { reads++; return LOUD; }} />);
+    frames.tick(14);
+    expect(reads).toBe(14);
+    expect(container.querySelectorAll(".mouth-stack > img").length).toBeGreaterThan(1);
+    expect(container.querySelector(".mouth-stack div")).toBeNull();
+  } finally {
+    frames.restore();
+  }
+});
+
+test("a barge-in closes through intermediate frames despite stale loud audio", () => {
+  const frames = frameRunner();
+  const motion: import("./characterModel").CharacterMotion = {};
+  try {
+    const { container } = render(<Mouth motion={motion} source={() => LOUD} />);
+    frames.tick(15);
+    expect(litFrames(container)).not.toEqual(["rest"]);
+    const open = litFrames(container);
+    motion.handoff = "cut";
+    frames.tick(2);
+    expect(litFrames(container)).not.toEqual(open);
+    expect(litFrames(container)).not.toEqual(["rest"]);
+    frames.tick(3);
+    expect(litFrames(container)).toEqual(["rest"]);
+    frames.tick(20);
+    expect(litFrames(container)).toEqual(["rest"]);
+  } finally {
+    frames.restore();
+  }
+});
+
+test("the portrait blinks through both eyelid positions without changing the jaw", () => {
+  const frames = frameRunner();
+  try {
+    const { container } = render(<Mouth pose="ready" source={() => null} />);
+    const body = container.querySelector<HTMLElement>(".mouth-stack")!;
+    const states = [""];
+    for (let i = 0; i < 150; i++) {
+      frames.tick(1);
+      const blink = body.dataset.blink!;
+      if (states.at(-1) !== blink) states.push(blink);
+    }
+    expect(states).toEqual(["", "half", "closed", "half", ""]);
+    expect(litFrames(container)).toEqual(["rest"]);
+  } finally {
+    frames.restore();
+  }
+});
+
+test("surprise subsides while an interruption still suppresses stale audio", () => {
+  const frames = frameRunner();
+  const motion: import("./characterModel").CharacterMotion = {};
+  try {
+    const { container } = render(<Mouth pose="attentive" motion={motion} source={() => LOUD} />);
+    const body = container.querySelector(".mouth-stack")!;
+    frames.tick(10);
+    motion.handoff = "cut";
+    frames.tick(8);
+    expect(body.hasAttribute("data-startled")).toBe(true);
+    frames.tick(40);
+    expect(body.hasAttribute("data-startled")).toBe(false);
+    expect(litFrames(container)).toEqual(["rest"]);
+  } finally {
+    frames.restore();
+  }
+});

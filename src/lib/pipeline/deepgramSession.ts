@@ -103,7 +103,7 @@ export class DeepgramSession implements VoiceSession {
       await audio.start((pcm, rms) => {
         if (!this.ready) return;
         this.socket?.send(pcm);
-        this.deps.bus.emit({ type: "audio-level", rms, at: performance.now() });
+        this.deps.bus.emit({ type: "audio-level", kind: "rms", rms, at: performance.now() });
       });
       const { url } = await this.deps.transport.deepgramToken();
       await this.connect(url, audio);
@@ -209,16 +209,19 @@ export class DeepgramSession implements VoiceSession {
   private onMessage(msg: ServerMessage): void {
     const at = performance.now();
     switch (msg.type) {
-      case "UserStartedSpeaking":
+      case "UserStartedSpeaking": {
+        const interrupted = this.speaking;
         // Barge-in: what is still queued would talk over the user.
         if (this.speaking) {
+          this.replySent = false;
           this.audio?.flush();
           this.speaking = false;
           this.closeLane("tts", at);
         }
-        this.openStage("capture");
+        this.openStage("capture", interrupted);
         this.openLane("stt", at);
         return;
+      }
 
       case "ConversationText": {
         const { role, content } = msg as { role: string; content: string };
@@ -346,7 +349,7 @@ export class DeepgramSession implements VoiceSession {
     this.intervals.push([started, at]);
   }
 
-  private openStage(next: StageName): void {
+  private openStage(next: StageName, interrupted = false): void {
     const now = performance.now();
     if (this.stage === next) return;
     if (this.stage) {
@@ -355,7 +358,9 @@ export class DeepgramSession implements VoiceSession {
         (this.metrics.stages[this.stage] ?? 0) + (now - this.stageAt);
       this.intervals.push([this.stageAt, now]);
       if (next === "capture") {
-        this.deps.onTurn({ ...this.metrics, totalMs: coveredMs(this.intervals) });
+        const metrics = { ...this.metrics, totalMs: coveredMs(this.intervals) };
+        this.deps.bus.emit({ type: "turn-end", at: now, metrics, interrupted });
+        this.deps.onTurn(metrics);
         this.resetTurn();
       }
     }

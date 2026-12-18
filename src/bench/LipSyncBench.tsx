@@ -1,5 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Mouth } from "../scene/Mouth";
+import { Character } from "../scene/Character";
+import { EventBus } from "../lib/events";
+import { interrupt, listen } from "./behavior";
+import { FixturePicker, FIXTURES } from "./FixturePicker";
 import { Desmoother, mouthLevel, resampleToSdkLayout } from "../lib/mouthLevel";
 import { shapeOf } from "../lib/mouthShape";
 import "../scene/tokens.css";
@@ -23,16 +26,15 @@ interface Fixture {
   audio: string;
 }
 
-const FIXTURES = [
-  { id: "ru-long", label: "sentence with pauses" },
-  { id: "ru-plosives", label: "labials: p / b / m" },
-  { id: "ru-vowels", label: "held vowels" },
-];
+type Phase = "idle" | "listening" | "thinking" | "starting" | "reply" | "interrupted" | "error";
 
 export function LipSyncBench() {
   const [fixtureId, setFixtureId] = useState(FIXTURES[0].id);
   const [fixture, setFixture] = useState<Fixture | null>(null);
-  const [playing, setPlaying] = useState(false);
+  const [bus] = useState(() => new EventBus());
+  const [phase, setPhase] = useState<Phase>("idle");
+  const scenario = useRef(false);
+  const running = phase !== "idle" && phase !== "error";
   /** Cuts the signal mid-word, the way a dropped connection does. */
   const [killed, setKilled] = useState(false);
   const [readout, setReadout] = useState({ level: 0, shape: "—", frame: "—", rate: 0 });
@@ -59,9 +61,11 @@ export function LipSyncBench() {
 
   useEffect(() => {
     let alive = true;
+    setFixture(null);
     fetch(`${import.meta.env.BASE_URL}fixtures/fx-${fixtureId}.json`)
       .then((r) => r.json())
-      .then((f: Fixture) => alive && setFixture(f));
+      .then((f: Fixture) => alive && setFixture(f))
+      .catch(() => { if (alive) setPhase("error"); });
     return () => {
       alive = false;
     };
@@ -116,133 +120,142 @@ export function LipSyncBench() {
     return () => clearInterval(id);
   }, []);
 
-  const play = async () => {
-    const audio = audioRef.current;
-    if (!audio || !fixture) return;
-
+  // Unlock Web Audio on the click, even if the scenario plays the file later.
+  const start = (full: boolean) => {
     if (!audioCtx.current) {
       const ctx = new AudioContext();
       const node = ctx.createAnalyser();
       // Matching the SDK's own analyser, so the numbers here are the numbers there.
       node.fftSize = 2048;
       node.smoothingTimeConstant = 0.8;
-      ctx.createMediaElementSource(audio).connect(node);
+      ctx.createMediaElementSource(audioRef.current!).connect(node);
       node.connect(ctx.destination);
       audioCtx.current = ctx;
       analyser.current = node;
       fft.current = new Uint8Array(new ArrayBuffer(node.frequencyBinCount));
     }
-    await audioCtx.current.resume();
-
-    audio.currentTime = 0;
-    dead.current = false;
-    setKilled(false);
-    live.current = true;
-    await audio.play();
-    setPlaying(true);
+    void audioCtx.current.resume().catch(() => setPhase("error"));
+    scenario.current = full;
+    setPhase(full ? "listening" : "starting");
   };
 
-  const stop = () => {
+  const stop = (next: "idle" | "interrupted" | "error") => {
     audioRef.current?.pause();
     live.current = false;
-    setPlaying(false);
+    dead.current = false;
+    setKilled(false);
+    if (next === "interrupted") interrupt(bus);
+    else if (phase === "reply") {
+      bus.emit({ type: "stage-end", stage: "playback", at: performance.now(), ttfbMs: 0 });
+    }
+    setPhase(next);
   };
 
+  useEffect(() => {
+    const audio = audioRef.current!;
+    return () => {
+      audio.pause();
+      void audioCtx.current?.close();
+    };
+  }, []);
+
+  useEffect(() => {
+    if (phase === "listening") return listen(bus, 3000, () => setPhase("thinking"));
+    if (phase === "interrupted") return listen(bus, 1600, () => setPhase("idle"));
+    if (phase === "thinking") {
+      bus.emit({ type: "stt-result", result: { text: "Tell me more.", words: [] } });
+      const timer = setTimeout(() => setPhase("starting"), 2600);
+      return () => clearTimeout(timer);
+    }
+    if (phase === "starting") {
+      const audio = audioRef.current!;
+      let cancelled = false;
+      audio.currentTime = 0;
+      sharpen.current = new Desmoother();
+      audio.play().then(() => {
+        if (cancelled) return;
+        live.current = true;
+        bus.emit({ type: "stage-start", stage: "playback", at: performance.now() });
+        setPhase("reply");
+      }).catch(() => { if (!cancelled) setPhase("error"); });
+      return () => { cancelled = true; };
+    }
+    if (phase === "reply" && scenario.current) {
+      const timer = setTimeout(() => stop("interrupted"), 3800);
+      return () => clearTimeout(timer);
+    }
+  }, [bus, phase]);
+
   return (
-    <main className="shell">
+    <main className="shell bench">
       <header className="masthead">
         <h1>lip-sync bench</h1>
-        <p>
-          Recorded speech instead of a microphone, down the same path as a live
-          session: the spectrum of the audio playing picks the shape and how far the
-          mouth opens. Same input every run, so “it sometimes jitters” becomes
-          reproducible.
-        </p>
+        <p>Preview a conversation with recorded speech. No microphone or access token needed.</p>
       </header>
-
       <section className="panel">
         <div className="panel-head">
-          <span className="mode" data-live={playing && !killed}>
-            {killed ? "signal cut" : playing ? "playing" : "idle"}
-          </span>
+          <span>Character behavior</span>
           <span className="spacer" />
-          <span>fixture replay</span>
+          <span className="readout">{killed ? "signal cut" : phase}</span>
         </div>
-
         <div className="panel-body">
-          <div className="transport">
-            <button className="talk" onClick={playing ? stop : play} disabled={!fixture}>
-              {playing ? "Stop" : "Play"}
-            </button>
-
-            <label className="bench-field">
-              <span>fixture</span>
-              <select value={fixtureId} onChange={(e) => setFixtureId(e.target.value)}>
-                {FIXTURES.map((f) => (
-                  <option key={f.id} value={f.id}>
-                    {f.label}
-                  </option>
-                ))}
-              </select>
-            </label>
-
-            <button
-              type="button"
-              className="bench-cut"
-              onClick={() => {
-                dead.current = !dead.current;
-                setKilled(dead.current);
-              }}
-            >
-              {killed ? "restore signal" : "cut the signal"}
-            </button>
-
-            <span className="hint">
-              Cutting it mid-word is what a dropped connection does — the mouth has to
-              shut, not freeze.
-            </span>
-          </div>
-
-          <div className="run">
-            <div className="run-left">
-              <dl className="bench-readout">
-                <dt>level</dt>
-                <dd>
-                  <div className="bench-meter">
-                    <i style={{ width: `${Math.min(100, readout.level * 100)}%` }} />
-                  </div>
-                  <code>{readout.level.toFixed(3)}</code>
-                </dd>
-
-                <dt>shape</dt>
-                <dd>
-                  <code>{readout.shape}</code>
-                </dd>
-
-                <dt>frame</dt>
-                <dd>
-                  <code>{readout.frame}</code>
-                </dd>
-
-                <dt>rate</dt>
-                <dd>
-                  <code>{readout.rate}</code>
-                  <span className="hint">changes/s — speech articulates at ~8–14</span>
-                </dd>
-              </dl>
-
-              <p className="bench-phrase">{fixture?.text}</p>
+          <div className="behavior-layout">
+            <Character bus={bus} source={source}
+              session={phase === "idle" ? "ready" : phase === "error" ? "error" : "active"} />
+            <div className="behavior-controls">
+              <div className="transport">
+                <button className="talk" onClick={() => running ? stop("idle") : start(true)}
+                  disabled={!fixture}>{running ? "Stop" : "Run full scenario"}</button>
+                <button className="settings-secondary" disabled={phase !== "reply"}
+                  onClick={() => stop("interrupted")}>Interrupt</button>
+              </div>
+              <p className="hint">The character listens, thinks and starts a reply. The caller interrupts after a few seconds.</p>
+              <FixturePicker value={fixtureId} disabled={running} onChange={setFixtureId} />
+              <div className="transport">
+                <button className="settings-secondary" disabled={!fixture || running}
+                  onClick={() => start(false)}>Play recording</button>
+                <button className="settings-secondary" disabled={phase !== "reply"} onClick={() => {
+                  dead.current = !dead.current;
+                  setKilled(dead.current);
+                }}>{killed ? "Restore signal" : "Cut signal"}</button>
+              </div>
+              <button className="bench-error" onClick={() => stop(phase === "error" ? "idle" : "error")}>
+                {phase === "error" ? "Reset connection" : "Simulate connection failure"}
+              </button>
             </div>
-
-            <Mouth source={source} />
+          </div>
+          <div className="bench-details">
+            <dl className="bench-readout">
+              <dt>level</dt>
+              <dd>
+                <div className="bench-meter">
+                  <i style={{ width: `${Math.min(100, readout.level * 100)}%` }} />
+                </div>
+                <code>{readout.level.toFixed(3)}</code>
+              </dd>
+              <dt>shape</dt>
+              <dd>
+                <code>{readout.shape}</code>
+              </dd>
+              <dt>frame</dt>
+              <dd>
+                <code>{readout.frame}</code>
+              </dd>
+              <dt>rate</dt>
+              <dd>
+                <code>{readout.rate}</code>
+                <span className="hint">changes/s — speech articulates at ~8–14</span>
+              </dd>
+            </dl>
+            <p className="bench-phrase">{fixture?.text}</p>
           </div>
         </div>
       </section>
-
       <audio
         ref={audioRef}
         src={fixture ? `${import.meta.env.BASE_URL}fixtures/${fixture.audio}` : undefined}
-        onEnded={stop}
+        onEnded={() => stop("idle")}
+        onError={() => stop("error")}
         preload="auto"
       />
     </main>

@@ -87,3 +87,24 @@ test("a session still starting when the page goes away is closed once it opens",
 
   expect(created[0].isRunning).toBe(false);
 });
+
+test("conversation is the default view and switching to debug preserves the live scene", async () => {
+  const { container } = render(<App />);
+  await startButton();
+
+  const conversation = screen.getByRole("button", { name: "Conversation" });
+  const debug = screen.getByRole("button", { name: "Debug" });
+  const character = container.querySelector(".mouth-frame");
+  const transcript = container.querySelector(".transcript");
+  const plot = container.querySelector<HTMLCanvasElement>("#pipeline-plot")!;
+
+  expect(conversation.getAttribute("aria-pressed")).toBe("true");
+  expect(plot.hidden).toBe(true);
+
+  fireEvent.click(debug);
+
+  expect(debug.getAttribute("aria-pressed")).toBe("true");
+  expect(plot.hidden).toBe(false);
+  expect(container.querySelector(".mouth-frame")).toBe(character);
+  expect(container.querySelector(".transcript")).toBe(transcript);
+});

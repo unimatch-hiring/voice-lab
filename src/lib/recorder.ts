@@ -62,11 +62,7 @@ export class Recorder {
     });
   }
 
-  /**
-   * Completed turns arrive through the session's `onTurn` callback rather than the bus —
-   * `turn-end` is declared in the event union but nothing emits it — so the caller hands
-   * them over. Recording metrics off a `turn-end` subscription would silently record none.
-   */
+  /** App forwards onTurn once. Subscribing to turn-end as well would double-count it. */
   addTurn(metrics: TurnMetrics): void {
     if (this.unsubscribe) this.turns.push(metrics);
   }

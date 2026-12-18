@@ -10,14 +10,9 @@ export class TurnModel {
   private spans: Span[] = [];
   private open = new Map<StageName, Span>();
   private tokenCount = 0;
-  private rms = 0;
 
   get tokens(): number {
     return this.tokenCount;
-  }
-
-  get level(): number {
-    return this.rms;
   }
 
   /** The latest-started open span — on overlap it is the more informative one. */
@@ -54,9 +49,6 @@ export class TurnModel {
       case "llm-token":
         this.tokenCount++;
         break;
-      case "audio-level":
-        this.rms = e.rms;
-        break;
       case "turn-start":
         this.tokenCount = 0;
         break;
@@ -81,6 +73,5 @@ export class TurnModel {
     this.spans = [];
     this.open.clear();
     this.tokenCount = 0;
-    this.rms = 0;
   }
 }

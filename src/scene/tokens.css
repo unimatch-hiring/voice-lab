@@ -262,35 +262,12 @@ body {
   color: var(--fail);
 }
 
-/* ── level meter ───────────────────────────────────────────────────────── */
-
-.wf-meta {
-  display: flex;
-  align-items: center;
-  gap: 14px;
+.wf-tokens {
   font-family: var(--mono);
   font-size: 11px;
   letter-spacing: 0.06em;
   text-transform: uppercase;
   color: var(--rack-dim);
-}
-
-.wf-level {
-  position: relative;
-  width: 160px;
-  height: 6px;
-  border-radius: 3px;
-  background: var(--rack-sunken);
-  overflow: hidden;
-}
-
-.wf-level-fill {
-  position: absolute;
-  inset: 0;
-  transform-origin: left center;
-  transform: scaleX(0);
-  background: var(--stage-capture);
-  will-change: transform;
 }
 
 .wf-plot {
@@ -308,32 +285,6 @@ body {
 
 /* ── stage / character split ───────────────────────────────────────────── */
 
-/* Every block in the run has a FIXED height. Before this the panel grew and shrank
-   as content appeared — lanes, then a breakdown, then a longer conversation — and
-   the whole page jumped on each turn. Now content scrolls inside its box instead of
-   resizing the box. */
-.run {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) clamp(200px, 27vw, 260px);
-  gap: var(--gap);
-  /* Stretch so the character column matches the left column's height — with `start`
-     the difference showed up as dead space beside the conversation. */
-  align-items: stretch;
-}
-
-.run-left {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  min-width: 0;
-}
-
-@media (max-width: 720px) {
-  .run { grid-template-columns: minmax(0, 1fr); }
-}
-
-/* The character is the playback stage, not a decoration parked underneath it, so
-   it sits inside the run as its own labelled panel. */
 .mouth-frame {
   margin: 0;
   display: flex;
@@ -343,22 +294,24 @@ body {
 }
 
 .mouth-frame figcaption {
-  font-family: var(--mono);
-  font-size: 11px;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-  color: var(--rack-dim);
   display: flex;
   align-items: center;
-  gap: 7px;
+  gap: 8px;
+  font: 500 14px/1.4 var(--sans);
+  color: var(--rack-ink);
 }
 
-.mouth-frame figcaption::before {
-  content: "";
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: var(--signal, var(--stage-playback));
+.voice-ring { color: var(--signal, var(--stage-playback)); }
+.mouth-frame[data-state="error"] .mouth-stack { filter: grayscale(90%); }
+
+@media (prefers-reduced-motion: no-preference) {
+  .voice-ring { transition: color 320ms ease; }
+  [data-state="thinking"] .voice-ring { animation: thinking-pulse 2.4s ease-in-out infinite; }
+}
+
+@keyframes thinking-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.45; }
 }
 
 .mouth-frame[data-state="ready"] { --signal: var(--rack-dim); }
@@ -367,101 +320,102 @@ body {
 .mouth-frame[data-state="attentive"] { --signal: var(--stage-capture); }
 .mouth-frame[data-state="thinking"] { --signal: #bf8bff; }
 
-.mouth-stack {
+/* Only the raccoon moves. The matte follows the outer rim light and includes
+   the whole collar, jaw and suit. Leave room below the crop for either lean. */
+.portrait-stage {
   position: relative;
   aspect-ratio: 1;
+  max-width: 384px;
   border-radius: 8px;
   overflow: hidden;
-  background: #0b0e13;
+  background: radial-gradient(ellipse at 50% 54%, #3b444d, #1b2026 57%, #0b0d10 86%);
   border: 1px solid var(--rack-edge);
 }
-
+.mouth-stack {
+  position: absolute;
+  inset: 0;
+  mask: url("./silhouette.png") center / 100% 100% no-repeat;
+}
 .mouth-stack img {
   position: absolute;
   inset: 0;
   width: 100%;
   height: 100%;
-  object-fit: cover;
   user-select: none;
-  /* The sprites are 384 px. Stretching them past that softens the one part of the
-     picture the product is about, on top of whatever the animation does. */
-  image-rendering: auto;
 }
 
-/* Cap the stage at the sprite's own size rather than letting the grid column
-   stretch it. */
-.mouth-stack {
-  max-width: 384px;
-}
-
-.character-pose,
-.character-body {
+/* Five registered 192 × 80 drawings at (96,88) in the 384 px portrait.
+   Switch drawings atomically so there is never a second iris underneath. */
+.gaze {
   position: absolute;
-  inset: 0;
+  left: 25%;
+  top: 22.91667%;
+  width: 50%;
+  height: 20.83333%;
+  background: url("./gaze.webp") center var(--row, 0%) / 100% 500% no-repeat;
+  visibility: var(--eyes, hidden);
 }
-
-/* The collar lights share the sprites' coordinate system so they follow both transforms. */
-.character-body::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-  background:
-    radial-gradient(ellipse 6% 4% at 38.4% 69.3%, #baffffda, #2ddaff66 45%, transparent),
-    radial-gradient(ellipse 6% 4% at 61.6% 69.3%, #baffffda, #2ddaff66 45%, transparent),
-    radial-gradient(ellipse 4% 6% at 32% 58%, #86ffffaa, transparent),
-    radial-gradient(ellipse 4% 6% at 68% 58%, #86ffffaa, transparent);
-  opacity: 0;
-}
-
-[data-state="thinking"] .character-body::after {
-  opacity: 1;
-}
+[data-state="attentive"] .gaze { --eyes: visible; --row: 50%; }
+[data-state="thinking"] .gaze { --eyes: visible; --row: 75%; }
+[data-state="attentive"] [data-startled] .gaze,
+[data-state="listening"] [data-startled] .gaze { --eyes: visible; --row: 100%; }
+[data-blink="half"] .gaze { --eyes: visible; --row: 0%; }
+[data-blink="closed"] .gaze,
+[data-state="error"] .gaze { --eyes: visible; --row: 25%; }
 
 @media (prefers-reduced-motion: no-preference) {
-  .character-pose {
-    transition: transform 420ms ease-in-out;
+  .mouth-stack {
+    transform-origin: 50% 70%;
+    transform: translateY(2.3%) rotate(0deg) scale(1.05);
+    transition: transform 480ms cubic-bezier(.22,.68,.23,1), filter 360ms ease;
+    animation: breathe 4.6s ease-in-out infinite;
   }
-
-  [data-state="attentive"] .character-pose {
-    transform: translateY(-2.5%) scale(1.05);
-    transition-duration: 220ms;
+  [data-state="attentive"] .mouth-stack {
+    transform: translate(1.3%, 3%) rotate(4.5deg) scale(1.09);
+    animation: breathe 4.6s ease-in-out infinite, acknowledge 720ms 950ms ease-in-out;
+    animation-composition: replace, add;
   }
-
-  [data-state="thinking"] .character-pose {
-    transform: rotate(-2.5deg) scale(1.05);
+  [data-state="thinking"] .mouth-stack {
+    transform: translate(-1.2%, 3.2%) rotate(-4deg) scale(1.055);
   }
-
-  [data-state="speaking"] .character-pose {
-    transition-duration: 180ms;
+  [data-state="speaking"] .mouth-stack {
+    transform: translateY(1.5%) rotate(-.6deg) scale(1.085);
   }
-
-  .character-body::after {
-    transition: opacity 160ms ease-out;
+  :is([data-state="attentive"], [data-state="listening"]) .mouth-stack[data-startled] {
+    transform: translateY(.6%) rotate(0deg) scale(1.025);
+    transition-duration: 205ms;
   }
-
-  [data-state="thinking"] .character-body::after {
-    transition-duration: 480ms;
-  }
-
-  /* Pausing preserves the exact inhale position when a conversation changes pace. */
-  .mouth-frame[data-state] .character-body {
-    /* Keep the frame covered even when breathing pauses during a pose change. */
-    scale: 1.02;
-    animation: breathe 5s ease-in-out infinite paused;
-  }
-
-  .mouth-frame:is([data-state="ready"], [data-state="listening"]) .character-body {
-    animation-play-state: running;
+  [data-state="error"] .mouth-stack {
+    transform: translateY(6%) rotate(0deg) scale(1.025);
+    animation-play-state: paused;
   }
 }
-
-/* Amplitudes are sized for a ~260 px frame: at 0.5% the motion was about 1 px and read as a still. */
-/* A small amount of zoom keeps the edges inside the frame as the portrait rises. */
 @keyframes breathe {
-  0%, 100% { transform: none; }
-  45% { transform: translateY(-1.2%) scale(1.025); }
-  60% { transform: translateY(-1.1%) scale(1.023); }
+  0%, 100% { translate: 0 .45%; rotate: -.32deg; }
+  45% { translate: 0 -.45%; rotate: .32deg; }
+}
+@keyframes acknowledge {
+  0%, 100% { translate: 0 0; }
+  42% { translate: 0 1.7%; }
+}
+
+/* The inlays stay registered to the full sprite. Vary their opacity by
+   at most 20% around a faint 10% overlay. */
+.character-lights {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+.character-lights g { opacity: 0.10; }
+[data-state="attentive"] .character-lights .collar,
+[data-state="speaking"] .character-lights .chest { opacity: 0.12; }
+:is([data-state="ready"], [data-state="ended"], [data-state="error"]) .character-lights g {
+  opacity: 0.08;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .character-lights g { transition: opacity 360ms ease; }
 }
 
 /* ── settings drawer ───────────────────────────────────────────────────── */
@@ -858,4 +812,113 @@ body {
   background: var(--field);
   border: 2px solid var(--fail);
   border-radius: var(--radius);
+}
+
+/* Both views share one transcript, character and timeline for the whole call. */
+.view-header, .view-switch {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.view-header { justify-content: space-between; }
+.view-switch {
+  gap: 2px;
+  padding: 3px;
+  background: var(--field);
+  border: 1px solid var(--edge);
+  border-radius: 9px;
+}
+.view-switch button, .pipeline-toggle {
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ink-dim);
+  font: 600 12px/1.4 var(--mono);
+  padding: 7px 12px;
+  cursor: pointer;
+}
+.view-switch button[aria-pressed="true"] {
+  background: var(--panel);
+  color: var(--running);
+  box-shadow: 0 1px 3px #0002;
+}
+.pipeline-toggle {
+  grid-area: details;
+  text-align: left;
+  color: var(--rack-dim);
+  padding: 9px 0;
+  border-top: 1px solid var(--rack-edge);
+  border-radius: 0;
+}
+.pipeline-toggle::before { content: "▸"; margin-right: 9px; }
+.pipeline-toggle[aria-expanded="true"]::before { content: "▾"; }
+.pipeline-toggle:hover { color: var(--rack-ink); }
+.workspace {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) clamp(200px, 27vw, 260px);
+  grid-template-areas:
+    "controls controls"
+    "hint hint"
+    "tokens portrait"
+    "scope portrait"
+    "log portrait"
+    "stats stats";
+  gap: 12px var(--gap);
+}
+.workspace .mouth-frame { grid-area: portrait; }
+.workspace .transcript { grid-area: log; }
+.workspace .transport { grid-area: controls; }
+.workspace .hint { grid-area: hint; }
+.workspace .wf-plot { display: contents; }
+.workspace .wf-tokens { grid-area: tokens; }
+.workspace .wf-canvas { grid-area: scope; }
+.wf-canvas[hidden] { display: none; }
+#pipeline-stats { grid-area: stats; }
+.mouth-frame[data-state="error"] { --signal: var(--scope-fail); }
+.mouth-frame[data-state="ended"] { --signal: var(--rack-dim); }
+.workspace[data-view="conversation"] {
+  --portrait: clamp(300px, 37vw, 340px);
+  grid-template-columns: var(--portrait) minmax(0, 1fr);
+  grid-template-areas:
+    "portrait log"
+    "controls log"
+    "hint hint"
+    "details details"
+    "scope scope"
+    "stats stats";
+}
+[data-view="conversation"] .mouth-frame { flex-direction: column-reverse; }
+[data-view="conversation"] figcaption { justify-content: center; color: var(--rack-ink); }
+[data-view="conversation"] .transcript-lines { height: var(--portrait); }
+[data-view="conversation"] .line { font-size: 15px; }
+[data-view="conversation"] .wf-tokens { display: none; }
+[data-view="conversation"] .talk { width: 100%; }
+.panel .status-line { color: var(--scope-fail); }
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+@media (max-width: 720px) {
+  .workspace {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas: "controls" "hint" "tokens" "scope" "log" "portrait" "stats";
+  }
+  .workspace[data-view="conversation"] {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas: "portrait" "controls" "hint" "log" "details" "scope" "stats";
+  }
+  .workspace .mouth-frame { width: min(100%, 320px); justify-self: center; }
+  [data-view="conversation"] .transcript-lines { height: 160px; }
+  .settings-row input { min-width: 0; }
+  .shell:has(.view-header) { padding: 16px 12px 32px; gap: 16px; }
+  .view-switch button { padding: 7px 9px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .transcript-lines { scroll-behavior: auto; }
 }

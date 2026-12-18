@@ -123,10 +123,19 @@ export class AgentSession implements VoiceSession {
         this.openStage(next);
       },
 
+      // The SDK dispatches this immediately before switching to listening.
+      // The subsequent mode callback is idempotent for an already open stage.
+      onInterruption: () => {
+        if (!this.speaking) return;
+        this.speaking = false;
+        this.closeLane("tts", performance.now());
+        this.openStage("capture", true);
+      },
+
       onVadScore: ({ vadScore }) => {
         this.vadScores = true;
         const at = performance.now();
-        this.deps.bus.emit({ type: "audio-level", rms: vadScore, at });
+        this.deps.bus.emit({ type: "audio-level", kind: "vad", rms: vadScore, at });
         const speech = vadScore >= VAD_SPEECH;
         if (speech && !this.vadOpen) {
           this.vadOpen = true;
@@ -218,6 +227,7 @@ export class AgentSession implements VoiceSession {
     if (this.speaking) return;
     const level = conversation.getInputVolume();
     const at = performance.now();
+    this.deps.bus.emit({ type: "audio-level", kind: "volume", rms: level, at });
     if (level >= MIC_SPEECH) {
       this.micQuietSince = null;
       if (!this.vadOpen) {
@@ -251,7 +261,7 @@ export class AgentSession implements VoiceSession {
   }
 
   /** Closes the previous stage, reporting its duration, and opens the next one. */
-  private openStage(next: StageName | null): void {
+  private openStage(next: StageName | null, interrupted = false): void {
     const now = performance.now();
 
     if (this.stage && this.stage !== next) {
@@ -261,7 +271,9 @@ export class AgentSession implements VoiceSession {
       this.intervals.push([this.stageAt, now]);
 
       if (next === "capture") {
-        this.deps.onTurn({ ...this.metrics, totalMs: coveredMs(this.intervals) });
+        const metrics = { ...this.metrics, totalMs: coveredMs(this.intervals) };
+        this.deps.bus.emit({ type: "turn-end", at: now, metrics, interrupted });
+        this.deps.onTurn(metrics);
         this.resetTurn();
       }
     }
@@ -291,6 +303,7 @@ export class AgentSession implements VoiceSession {
     this.metrics = { stages: {}, totalMs: 0, llmTokens: 0, ttsChars: 0 };
     this.intervals = [];
     this.lanes.clear();
+    this.micQuietSince = null;
     this.vadOpen = false;
   }
 
