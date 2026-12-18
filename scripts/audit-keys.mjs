@@ -12,7 +12,7 @@
 import { createInterface } from "node:readline/promises";
 import { pathToFileURL } from "node:url";
 
-const WORKER_URL = process.env.WORKER_URL ?? "https://voice-lab-token-minter.shupilkin.workers.dev";
+const WORKER_URL = process.env.WORKER_URL ?? "https://voice-lab-token-minter.unimatch.workers.dev";
 // The admin API answers ALLOWED_ORIGINS only, browser or not.
 const ORIGIN = process.env.ADMIN_ORIGIN ?? "https://unimatch-hiring.github.io";
 

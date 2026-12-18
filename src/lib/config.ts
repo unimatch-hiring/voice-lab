@@ -10,7 +10,7 @@ export interface AppConfig {
  * started dev server still reaches it. The address is not a secret — the Worker is gated
  * by its origin list and by the token.
  */
-const DEFAULT_WORKER_URL = "https://voice-lab-token-minter.shupilkin.workers.dev";
+const DEFAULT_WORKER_URL = "https://voice-lab-token-minter.unimatch.workers.dev";
 
 /**
  * The published build ships without a token on purpose: baking one in would hand our
