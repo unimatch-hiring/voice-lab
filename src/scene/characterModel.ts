@@ -7,6 +7,8 @@ export type CharacterState = "listening" | "attentive" | "thinking" | "speaking"
 const CONFIRM_MS = 90;
 const HOLD_MS = 450;
 const THINK_MS = 300;
+const MIN_VOICE_MS = 500;
+const PAUSE_MS = 650;
 const MAX_THINK_MS = 12_000;
 const MAX_ATTENTIVE_MS = 12_000;
 
@@ -25,6 +27,8 @@ export function observeCharacter(
   let resetTimer: ReturnType<typeof setTimeout> | undefined;
   let lastRenewal = -Infinity;
   let thinkAt: number | null = null;
+  let firstVoice: number | undefined;
+  let sustainedVoice = false;
   // ElevenLabs can report both signals for one phrase. Deepgram only opens STT.
   const speech = new Set<StageName>();
 
@@ -51,10 +55,10 @@ export function observeCharacter(
     timer = setTimeout(() => show(next), delay);
   }
 
-  function waitForReply() {
+  function waitForReply(delay = THINK_MS) {
     // A VAD spike can straddle the deadline. Only confirmed speech cancels the wait.
     const now = performance.now();
-    thinkAt ??= now + THINK_MS;
+    thinkAt = Math.min(thinkAt ?? Infinity, now + delay);
     schedule("thinking", Math.max(0, thinkAt - now));
   }
 
@@ -62,6 +66,13 @@ export function observeCharacter(
     if (event.type === "audio-level") {
       if (!document.hidden && state !== "speaking" && state !== "thinking") {
         motion.input = activity(event);
+        // ElevenLabs can deliver the transcript and playback together, seconds
+        // after VAD ends. Require repeated voice evidence inside the open lane
+        // before using the pause as a visual cue. No audio or turn changes.
+        if (speech.has("vad") && motion.input >= 0.5) {
+          firstVoice ??= event.at;
+          if (event.at - firstVoice >= MIN_VOICE_MS) sustainedVoice = true;
+        }
         // Renew attention during long answers only on fresh voice evidence.
         if (speech.size && motion.input >= 0.5 && state === "attentive" && event.at - lastRenewal >= 1000) {
           lastRenewal = event.at;
@@ -111,12 +122,17 @@ export function observeCharacter(
     if (event.type !== "stage-start" && event.type !== "stage-end") return;
     if (event.stage !== "vad" && event.stage !== "stt") return;
     if (event.type === "stage-start") {
+      if (event.stage === "vad") {
+        firstVoice = undefined;
+        sustainedVoice = false;
+      }
       speech.add(event.stage);
       if (speech.size === 1) schedule("attentive", CONFIRM_MS);
     } else if (speech.delete(event.stage) && speech.size === 0) {
       motion.input = 0;
       clearTimeout(timer);
-      if (thinkAt !== null) waitForReply();
+      if (thinkAt !== null) schedule("thinking", Math.max(0, thinkAt - performance.now()));
+      else if (event.stage === "vad" && sustainedVoice && state === "attentive") waitForReply(PAUSE_MS);
       else if (state === "attentive") schedule("listening", HOLD_MS);
     }
   });

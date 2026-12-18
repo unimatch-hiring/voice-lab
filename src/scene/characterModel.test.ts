@@ -242,3 +242,56 @@ test("a non-fatal error during a reply does not silence the mouth", () => {
   bus.emit({ type: "stage-error", stage: "playback", at: 1, message: "Server error" });
   expect(motion.handoff).not.toBe("cut");
 });
+
+test("sustained VAD bridges the gap before a late transcript and immediate playback", () => {
+  start("vad");
+  answer(1300, "volume", 0.15);
+  end("vad");
+  vi.advanceTimersByTime(500);
+  expect(changes).toEqual(["attentive"]);
+  vi.advanceTimersByTime(4700);
+  expect(changes).toEqual(["attentive", "thinking"]);
+  start("llm");
+  bus.emit({ type: "stt-result", result: { text: "Hello", words: [] } });
+  vi.advanceTimersByTime(41);
+  start("playback");
+  vi.advanceTimersByTime(1000);
+  expect(changes).toEqual(["attentive", "thinking", "speaking"]);
+});
+
+test("a short noise or a pause within a phrase does not trigger a thinking pose", () => {
+  start("vad");
+  answer(200, "vad", 1);
+  end("vad");
+  vi.advanceTimersByTime(1000);
+  expect(changes).toEqual(["attentive", "listening"]);
+  start("vad");
+  answer(1100, "vad", 1);
+  end("vad");
+  vi.advanceTimersByTime(450);
+  start("vad");
+  answer(500, "vad", 1);
+  expect(changes).toEqual(["attentive", "listening", "attentive"]);
+  end("vad");
+  vi.advanceTimersByTime(200);
+  start("playback");
+  vi.advanceTimersByTime(1000);
+  expect(changes.slice(-2)).toEqual(["attentive", "speaking"]);
+});
+
+test("a brief spike preserves the pause deadline and renewed speech cancels thinking", () => {
+  start("vad");
+  answer(1000, "volume", 0.16);
+  end("vad");
+  vi.advanceTimersByTime(100);
+  start("vad");
+  vi.advanceTimersByTime(40);
+  end("vad");
+  vi.advanceTimersByTime(509);
+  expect(changes).toEqual(["attentive"]);
+  vi.advanceTimersByTime(1);
+  expect(changes.at(-1)).toBe("thinking");
+  start("vad");
+  vi.advanceTimersByTime(100);
+  expect(changes.at(-1)).toBe("attentive");
+});
