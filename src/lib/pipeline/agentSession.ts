@@ -14,6 +14,18 @@ export type AgentSessionDeps = SessionDeps;
 const VAD_SPEECH = 0.5;
 
 /**
+ * The voice-lab agent does not subscribe to `vad_score` or `asr_initiation_metadata`, so
+ * on the live call nothing reported the candidate starting to talk. The microphone the
+ * SDK already analyses is the fallback; a detector score, when it does arrive, wins.
+ * Levels are the SDK's mean over voice-range bins, 0..1; the gap is hysteresis.
+ */
+const MIC_SPEECH = 0.12;
+const MIC_SILENCE = 0.06;
+/** Pauses between words must not close the lane. */
+const MIC_HANG_MS = 300;
+const MIC_POLL_MS = 50;
+
+/**
  * How long an unchanged spectrum counts as no sound at all.
  *
  * The SDK swaps its volume provider for a stub when a session ends, and the stub
@@ -38,6 +50,10 @@ export class AgentSession implements VoiceSession {
   /** Lanes opened outside the mode machine — vad, stt and tts overlap the main stages. */
   private lanes = new Map<StageName, number>();
   private vadOpen = false;
+  /** Set once the agent sends a detector score; the microphone fallback then stands down. */
+  private vadScores = false;
+  private micTimer: ReturnType<typeof setInterval> | undefined;
+  private micQuietSince: number | null = null;
   /** True between the agent starting and finishing a reply — i.e. is anything playing. */
   private speaking = false;
   /** Last spectrum seen, and when it last differed, to catch a frozen buffer. */
@@ -108,6 +124,7 @@ export class AgentSession implements VoiceSession {
       },
 
       onVadScore: ({ vadScore }) => {
+        this.vadScores = true;
         const at = performance.now();
         this.deps.bus.emit({ type: "audio-level", rms: vadScore, at });
         const speech = vadScore >= VAD_SPEECH;
@@ -164,6 +181,7 @@ export class AgentSession implements VoiceSession {
       },
 
       onDisconnect: (details) => {
+        clearInterval(this.micTimer);
         this.running = false;
         // The mouth reads through `conversation`, and the SDK keeps answering after
         // the socket closes — with the last thing it played. Dropping the handle
@@ -189,6 +207,31 @@ export class AgentSession implements VoiceSession {
     });
 
     this.running = true;
+    clearInterval(this.micTimer);
+    this.micTimer = setInterval(() => this.pollMicrophone(), MIC_POLL_MS);
+  }
+
+  private pollMicrophone(): void {
+    const conversation = this.conversation;
+    if (!this.running || this.vadScores || !conversation) return;
+    // While the agent talks the microphone mostly hears the speakers.
+    if (this.speaking) return;
+    const level = conversation.getInputVolume();
+    const at = performance.now();
+    if (level >= MIC_SPEECH) {
+      this.micQuietSince = null;
+      if (!this.vadOpen) {
+        this.vadOpen = true;
+        this.openLane("vad", at);
+      }
+    } else if (this.vadOpen && level < MIC_SILENCE) {
+      this.micQuietSince ??= at;
+      if (at - this.micQuietSince >= MIC_HANG_MS) {
+        this.vadOpen = false;
+        this.micQuietSince = null;
+        this.closeLane("vad", at);
+      }
+    }
   }
 
   /** Lanes overlap the mode-driven stage, so they cannot share its single slot. */
@@ -252,6 +295,7 @@ export class AgentSession implements VoiceSession {
   }
 
   async stop(): Promise<void> {
+    clearInterval(this.micTimer);
     this.running = false;
     this.speaking = false;
     this.closeAllLanes(performance.now());

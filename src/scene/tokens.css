@@ -424,12 +424,12 @@ body {
   }
 
   [data-state="attentive"] .character-pose {
-    transform: translateY(-0.55%) scale(1.014);
+    transform: translateY(-2.5%) scale(1.05);
     transition-duration: 220ms;
   }
 
   [data-state="thinking"] .character-pose {
-    transform: rotate(-1.05deg) scale(1.02);
+    transform: rotate(-2.5deg) scale(1.05);
   }
 
   [data-state="speaking"] .character-pose {
@@ -448,7 +448,7 @@ body {
   .mouth-frame[data-state] .character-body {
     /* Keep the frame covered even when breathing pauses during a pose change. */
     scale: 1.02;
-    animation: breathe 15s ease-in-out infinite paused;
+    animation: breathe 5s ease-in-out infinite paused;
   }
 
   .mouth-frame:is([data-state="ready"], [data-state="listening"]) .character-body {
@@ -456,12 +456,12 @@ body {
   }
 }
 
+/* Amplitudes are sized for a ~260 px frame: at 0.5% the motion was about 1 px and read as a still. */
 /* A small amount of zoom keeps the edges inside the frame as the portrait rises. */
 @keyframes breathe {
-  0%, 31%, 68%, 100% { transform: none; }
-  13% { transform: translateY(-0.38%) rotate(0.12deg) scale(1.011); }
-  47% { transform: translateY(-0.46%) rotate(-0.16deg) scale(1.013); }
-  82% { transform: translateY(-0.34%) rotate(-0.06deg) scale(1.009); }
+  0%, 100% { transform: none; }
+  45% { transform: translateY(-1.2%) scale(1.025); }
+  60% { transform: translateY(-1.1%) scale(1.023); }
 }
 
 /* ── settings drawer ───────────────────────────────────────────────────── */
