@@ -214,12 +214,13 @@ test("only a confirmed interruption cuts playback and holds attention across tur
   expect(changes.at(-1)).toBe("listening");
 });
 
-test("lighting normalizes each input source only inside candidate speech", () => {
+test("the microphone meter normalizes each source without opening a speech lane", () => {
   stop();
   const motion: import("./characterModel").CharacterMotion = {};
   stop = observeCharacter(bus, () => {}, motion);
   answer(50, "rms", 1);
-  expect(motion.input).toBeUndefined();
+  expect(motion.input).toBe(1);
+  expect(changes).toEqual([]);
   start("stt");
   for (const [kind, level] of [["vad", 0.5], ["volume", 0.12], ["rms", 0.03]] as const) {
     answer(50, kind, level);

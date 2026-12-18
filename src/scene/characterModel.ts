@@ -60,10 +60,10 @@ export function observeCharacter(
 
   const unsubscribe = bus.on((event) => {
     if (event.type === "audio-level") {
-      if (speech.size && !document.hidden) {
+      if (!document.hidden && state !== "speaking" && state !== "thinking") {
         motion.input = activity(event);
         // Renew attention during long answers only on fresh voice evidence.
-        if (motion.input >= 0.5 && state === "attentive" && event.at - lastRenewal >= 1000) {
+        if (speech.size && motion.input >= 0.5 && state === "attentive" && event.at - lastRenewal >= 1000) {
           lastRenewal = event.at;
           clearTimeout(resetTimer);
           resetTimer = setTimeout(reset, MAX_ATTENTIVE_MS);

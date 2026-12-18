@@ -22,6 +22,7 @@ interface MouthProps {
 }
 
 export function Mouth({ source, pose, motion }: MouthProps) {
+  const meter = useRef<SVGCircleElement>(null);
   const frames = useRef(new Map<string, HTMLImageElement>());
 
   // The callback lives in a ref and the loop starts once. Depending on the prop
@@ -37,6 +38,16 @@ export function Mouth({ source, pose, motion }: MouthProps) {
     let raf = 0;
     let state: MouthState = INITIAL;
     let closingMs = 0;
+    let input = 0;
+    const reduced = window.matchMedia?.("(prefers-reduced-motion: reduce)");
+    function updateMeter(target: number, dt: number) {
+      if (!meter.current || target === input) return;
+      // Quick attack and slower release keep short pauses readable.
+      const ease = 1 - Math.exp(-dt / (target > input ? 75 : 190));
+      input = reduced?.matches || Math.abs(target - input) < 0.005
+        ? target : input + (target - input) * ease;
+      meter.current.style.strokeDashoffset = (1 - input).toFixed(3);
+    }
     let shown = "";
     let last = performance.now();
 
@@ -56,9 +67,8 @@ export function Mouth({ source, pose, motion }: MouthProps) {
       last = now;
 
       if (document.hidden) return;
-      const cut = motion?.handoff === "cut";
-      const spectrum = cut ? null : read.current();
-      if (cut) {
+      updateMeter(motion?.input ?? 0, dt);
+      if (motion?.handoff === "cut") {
         // Ignore stale playback immediately. Step through opaque sprites over
         // 80 ms, even when the last sound held the jaw wide open.
         closingMs += dt;
@@ -67,6 +77,7 @@ export function Mouth({ source, pose, motion }: MouthProps) {
         return;
       }
       closingMs = 0;
+      const spectrum = read.current();
       state = spectrum
         ? step(state, mouthLevel(spectrum), shapeOf(spectrum), dt)
         : step(state, null, state.shape, dt);
@@ -79,6 +90,8 @@ export function Mouth({ source, pose, motion }: MouthProps) {
     const onHidden = () => {
       if (document.visibilityState !== "hidden") return;
       closingMs = 0;
+      input = 0;
+      meter.current?.style.removeProperty("stroke-dashoffset");
       state = { ...INITIAL, shape: state.shape };
       show(frameOf(state));
       last = performance.now();
@@ -93,14 +106,26 @@ export function Mouth({ source, pose, motion }: MouthProps) {
     };
   }, []);
 
-  // VAD changes the visible cue. Screen readers hear one continuous listening phase.
-  const status = pose === "attentive" ? "listening" : pose === "error" ? "Connection failed"
-    : pose === "ended" ? "Conversation ended" : pose ?? "playback";
+  // VAD changes the ring, while the accessible label stays stable between words.
+  const listening = pose === "attentive" || pose === "listening";
+  const status = listening ? "Listening" : pose === "error" ? "Connection failed"
+    : pose === "ended" ? "Conversation ended" : pose ? pose[0].toUpperCase() + pose.slice(1) : "Playback";
   return (
     <figure className="mouth-frame" data-state={pose}>
       <figcaption>
-        <span aria-hidden="true">{pose === "attentive" ? "I hear you" : status}</span>
-        <span className="sr-only" role={pose && pose !== "ready" ? "status" : undefined}>{status}</span>
+        <svg className="voice-ring" width="24" height="24" viewBox="0 0 24 24"
+          aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.8">
+          <circle cx="12" cy="12" r="10" opacity={listening ? 0.32 : 0.65} />
+          <circle ref={meter} cx="12" cy="12" r="10" pathLength="1" strokeDasharray="1"
+            strokeDashoffset="1" transform="rotate(-90 12 12)" opacity={listening ? 1 : 0} />
+          {listening ? (
+            <g strokeWidth="1.4" strokeLinecap="round">
+              <rect x="10" y="6" width="4" height="8" rx="2" />
+              <path d="M8 12a4 4 0 0 0 8 0 M12 16v2" />
+            </g>
+          ) : <circle cx="12" cy="12" r="3" fill="currentColor" stroke="none" />}
+        </svg>
+        <span role={pose && pose !== "ready" ? "status" : undefined}>{status}</span>
       </figcaption>
       <div className="mouth-stack" aria-hidden="true">
         {FRAME_KEYS.map((k) => (

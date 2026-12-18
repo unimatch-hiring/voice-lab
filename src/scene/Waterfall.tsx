@@ -19,7 +19,6 @@ const COLOR: Record<StageName, string> = {
 
 export function Waterfall({ bus, expanded = true }: { bus: EventBus; expanded?: boolean }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
-  const levelRef = useRef<HTMLDivElement>(null);
   const tokensRef = useRef<HTMLSpanElement>(null);
   const modelRef = useRef(new TurnModel());
 
@@ -40,7 +39,6 @@ export function Waterfall({ bus, expanded = true }: { bus: EventBus; expanded?: 
     if (!ctx) return;
     const model = modelRef.current;
     let raf = 0;
-    let smooth = 0;
     let lastTokens = -1;
 
     // Canvas cannot use CSS variables, so read the resolved tokens once per frame
@@ -54,10 +52,6 @@ export function Waterfall({ bus, expanded = true }: { bus: EventBus; expanded?: 
       const now = performance.now();
       model.prune(now, WINDOW_MS);
 
-      // Level and counter are written straight to the DOM, bypassing React.
-      const level = model.level;
-      smooth += (level - smooth) * (level > smooth ? 0.5 : 0.12);
-      if (levelRef.current) levelRef.current.style.transform = `scaleX(${smooth.toFixed(4)})`;
       if (tokensRef.current && model.tokens !== lastTokens) {
         lastTokens = model.tokens;
         tokensRef.current.textContent = String(model.tokens);
@@ -119,11 +113,7 @@ export function Waterfall({ bus, expanded = true }: { bus: EventBus; expanded?: 
 
   return (
     <div className="wf-plot">
-      <div className="wf-meta">
-        <span>Microphone</span>
-        <span className="wf-level" aria-hidden="true"><span ref={levelRef} className="wf-level-fill" /></span>
-        <span className="wf-tokens">tokens <b className="readout" ref={tokensRef}>0</b></span>
-      </div>
+      <span className="wf-tokens">tokens <b className="readout" ref={tokensRef}>0</b></span>
       <canvas ref={canvasRef} hidden={!expanded} id="pipeline-plot" className="wf-canvas" />
     </div>
   );

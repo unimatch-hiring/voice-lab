@@ -70,14 +70,13 @@ test("prune keeps a still-open span even if it started long ago", () => {
   expect(m.visible(10_000, 6000)).toHaveLength(1);
 });
 
-test("counts tokens and tracks the latest audio level", () => {
+test("counts tokens independently of audio levels", () => {
   const m = new TurnModel();
   m.apply({ type: "llm-token", token: "При", at: 10 });
   m.apply({ type: "llm-token", token: "вет", at: 20 });
   m.apply({ type: "audio-level", rms: 0.4, at: 30 });
 
   expect(m.tokens).toBe(2);
-  expect(m.level).toBeCloseTo(0.4);
 });
 
 test("activeStage reports the most recently started of several open stages", () => {

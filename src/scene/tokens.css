@@ -262,35 +262,12 @@ body {
   color: var(--fail);
 }
 
-/* ── level meter ───────────────────────────────────────────────────────── */
-
-.wf-meta {
-  display: flex;
-  align-items: center;
-  gap: 14px;
+.wf-tokens {
   font-family: var(--mono);
   font-size: 11px;
   letter-spacing: 0.06em;
   text-transform: uppercase;
   color: var(--rack-dim);
-}
-
-.wf-level {
-  position: relative;
-  width: 160px;
-  height: 6px;
-  border-radius: 3px;
-  background: var(--rack-sunken);
-  overflow: hidden;
-}
-
-.wf-level-fill {
-  position: absolute;
-  inset: 0;
-  transform-origin: left center;
-  transform: scaleX(0);
-  background: var(--stage-capture);
-  will-change: transform;
 }
 
 .wf-plot {
@@ -308,32 +285,6 @@ body {
 
 /* ── stage / character split ───────────────────────────────────────────── */
 
-/* Every block in the run has a FIXED height. Before this the panel grew and shrank
-   as content appeared — lanes, then a breakdown, then a longer conversation — and
-   the whole page jumped on each turn. Now content scrolls inside its box instead of
-   resizing the box. */
-.run {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) clamp(200px, 27vw, 260px);
-  gap: var(--gap);
-  /* Stretch so the character column matches the left column's height — with `start`
-     the difference showed up as dead space beside the conversation. */
-  align-items: stretch;
-}
-
-.run-left {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  min-width: 0;
-}
-
-@media (max-width: 720px) {
-  .run { grid-template-columns: minmax(0, 1fr); }
-}
-
-/* The character is the playback stage, not a decoration parked underneath it, so
-   it sits inside the run as its own labelled panel. */
 .mouth-frame {
   margin: 0;
   display: flex;
@@ -343,22 +294,25 @@ body {
 }
 
 .mouth-frame figcaption {
-  font-family: var(--mono);
-  font-size: 11px;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-  color: var(--rack-dim);
   display: flex;
   align-items: center;
-  gap: 7px;
+  gap: 8px;
+  font: 500 14px/1.4 var(--sans);
+  color: var(--rack-ink);
 }
 
-.mouth-frame figcaption::before {
-  content: "";
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: var(--signal, var(--stage-playback));
+.voice-ring { color: var(--signal, var(--stage-playback)); }
+.mouth-frame[data-state="error"] .mouth-stack { filter: grayscale(65%) brightness(0.68); }
+
+@media (prefers-reduced-motion: no-preference) {
+  .mouth-stack { transition: filter 360ms ease; }
+  .voice-ring { transition: color 320ms ease; }
+  [data-state="thinking"] .voice-ring { animation: thinking-pulse 2.4s ease-in-out infinite; }
+}
+
+@keyframes thinking-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.45; }
 }
 
 .mouth-frame[data-state="ready"] { --signal: var(--rack-dim); }
@@ -855,7 +809,7 @@ body {
   grid-template-areas:
     "controls controls"
     "hint hint"
-    "meter portrait"
+    "tokens portrait"
     "scope portrait"
     "log portrait"
     "stats stats";
@@ -866,7 +820,7 @@ body {
 .workspace .transport { grid-area: controls; }
 .workspace .hint { grid-area: hint; }
 .workspace .wf-plot { display: contents; }
-.workspace .wf-meta { grid-area: meter; min-width: 0; flex-wrap: wrap; }
+.workspace .wf-tokens { grid-area: tokens; }
 .workspace .wf-canvas { grid-area: scope; }
 .wf-canvas[hidden] { display: none; }
 #pipeline-stats { grid-area: stats; }
@@ -877,7 +831,7 @@ body {
   grid-template-columns: var(--portrait) minmax(0, 1fr);
   grid-template-areas:
     "portrait log"
-    "controls meter"
+    "controls log"
     "hint hint"
     "details details"
     "scope scope"
@@ -888,7 +842,6 @@ body {
 [data-view="conversation"] .transcript-lines { height: var(--portrait); }
 [data-view="conversation"] .line { font-size: 15px; }
 [data-view="conversation"] .wf-tokens { display: none; }
-[data-view="conversation"] .wf-meta { align-self: center; justify-content: end; }
 [data-view="conversation"] .talk { width: 100%; }
 .panel .status-line { color: var(--scope-fail); }
 .sr-only {
@@ -903,16 +856,14 @@ body {
 @media (max-width: 720px) {
   .workspace {
     grid-template-columns: minmax(0, 1fr);
-    grid-template-areas: "controls" "hint" "meter" "scope" "log" "portrait" "stats";
+    grid-template-areas: "controls" "hint" "tokens" "scope" "log" "portrait" "stats";
   }
   .workspace[data-view="conversation"] {
     grid-template-columns: minmax(0, 1fr);
-    grid-template-areas: "portrait" "controls" "meter" "hint" "log" "details" "scope" "stats";
+    grid-template-areas: "portrait" "controls" "hint" "log" "details" "scope" "stats";
   }
   .workspace .mouth-frame { width: min(100%, 320px); justify-self: center; }
-  [data-view="conversation"] .wf-meta { justify-content: center; }
   [data-view="conversation"] .transcript-lines { height: 160px; }
-  .wf-level { flex: 1; min-width: 44px; max-width: 160px; }
   .settings-row input { min-width: 0; }
   .shell:has(.view-header) { padding: 16px 12px 32px; gap: 16px; }
   .view-switch button { padding: 7px 9px; }
