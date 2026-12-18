@@ -3,41 +3,94 @@
    language would make it read as a different product. Only what the instrument has
    no equivalent for lives here. */
 
-.bench-field {
-  display: flex;
+.behavior-layout,
+.bench-details {
+  display: grid;
+  grid-template-columns: minmax(0, 340px) minmax(0, 1fr);
+  gap: 28px;
   align-items: center;
-  gap: 8px;
-  font-family: var(--mono);
-  font-size: 11px;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
+}
+
+.behavior-controls {
+  display: grid;
+  gap: 14px;
+}
+
+.bench .transport { gap: 8px; }
+.bench .transport button { padding: 12px 16px; }
+.bench button:disabled {
+  cursor: default;
+  border-color: var(--rack-edge);
+  color: var(--rack-dim);
+}
+.bench .hint { margin: 0; }
+.bench .mouth-frame { flex-direction: column-reverse; }
+.bench figcaption { justify-content: center; }
+
+.bench-field {
+  position: relative;
+  border-top: 1px solid var(--rack-edge);
+  padding-top: 16px;
+  display: grid;
+  gap: 6px;
+  font-size: 13px;
   color: var(--rack-dim);
 }
 
-.bench-field select {
-  font: 13px/1 var(--sans);
-  letter-spacing: normal;
-  text-transform: none;
-  padding: 9px 10px;
-  border-radius: 8px;
-  border: 1px solid var(--rack-edge);
-  background: var(--rack-sunken);
-  color: var(--rack-ink);
-}
-
-.bench-cut {
+.bench-field button,
+.bench-error {
   appearance: none;
-  font: 600 13px/1 var(--sans);
-  padding: 10px 14px;
-  border-radius: 8px;
-  border: 1px solid var(--fail);
+  font: 13px/1.4 var(--sans);
+  text-align: left;
   background: transparent;
-  color: var(--fail);
+  color: var(--rack-ink);
+  border: 0;
+  border-radius: 7px;
+  padding: 10px 12px;
   cursor: pointer;
 }
 
-.bench-cut:hover {
-  background: color-mix(in srgb, var(--fail) 14%, transparent);
+.bench-error {
+  justify-self: start;
+  padding: 4px 0;
+  color: var(--rack-dim);
+}
+.bench-error:hover { color: var(--scope-fail); }
+
+#fixture, .bench-options {
+  border: 1px solid var(--rack-edge);
+  border-radius: 8px;
+  background: var(--rack-sunken);
+}
+
+#fixture::after {
+  content: "";
+  float: right;
+  margin: 4px;
+  width: 7px;
+  height: 7px;
+  border: solid currentColor;
+  border-width: 0 1.5px 1.5px 0;
+  transform: rotate(45deg);
+}
+#fixture[aria-expanded="true"]::after { transform: rotate(225deg); }
+#fixture:enabled:hover, #fixture[aria-expanded="true"] { border-color: var(--rack-dim); }
+
+.bench-options {
+  position: absolute;
+  inset: calc(100% + 4px) 0 auto;
+  display: grid;
+  padding: 4px;
+  z-index: 1;
+  box-shadow: 0 8px 20px #0006;
+}
+
+.bench-options button:hover { background: var(--rack-edge); }
+.bench-options button[aria-pressed="true"] { color: var(--stage-capture); }
+
+.bench-details {
+  padding-top: 16px;
+  border-top: 1px solid var(--rack-edge);
 }
 
 /* Label and value on one row each: the readout is scanned, not read, so the values
@@ -102,26 +155,13 @@
   text-wrap: pretty;
 }
 
-.behavior-bench { margin-top: 24px; }
-
-.behavior-layout {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) clamp(240px, 32vw, 340px);
-  gap: var(--gap);
-  align-items: center;
-}
-
-.behavior-controls {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 14px;
-}
-
-.behavior-controls .settings-row { width: 100%; }
-.behavior-controls .mouth-frame { width: 100%; }
-
 @media (max-width: 720px) {
-  .behavior-layout { grid-template-columns: minmax(0, 1fr); }
+  .bench { padding: 16px 12px 32px; gap: 16px; }
+  .bench .masthead p { font-size: 13px; }
+  .behavior-layout, .bench-details { grid-template-columns: minmax(0, 1fr); gap: 16px; }
   .behavior-layout .mouth-frame { width: min(100%, 320px); justify-self: center; }
+  .behavior-controls { gap: 10px; }
+  .bench .transport button { padding-inline: 12px; }
+  .bench .talk { flex: 1; }
+  .bench-readout { grid-template-columns: 48px minmax(0, 1fr); }
 }
