@@ -922,3 +922,115 @@ body {
   border: 2px solid var(--fail);
   border-radius: var(--radius);
 }
+
+/* Both views share one transcript, character and timeline for the whole call. */
+.view-header, .view-switch {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.view-header { justify-content: space-between; }
+.view-switch {
+  gap: 2px;
+  padding: 3px;
+  background: var(--field);
+  border: 1px solid var(--edge);
+  border-radius: 9px;
+}
+.view-switch button, .pipeline-toggle {
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ink-dim);
+  font: 600 12px/1.4 var(--mono);
+  padding: 7px 12px;
+  cursor: pointer;
+}
+.view-switch button[aria-pressed="true"] {
+  background: var(--panel);
+  color: var(--running);
+  box-shadow: 0 1px 3px #0002;
+}
+.pipeline-toggle {
+  grid-area: details;
+  text-align: left;
+  color: var(--rack-dim);
+  padding: 9px 0;
+  border-top: 1px solid var(--rack-edge);
+  border-radius: 0;
+}
+.pipeline-toggle::before { content: "▸"; margin-right: 9px; }
+.pipeline-toggle[aria-expanded="true"]::before { content: "▾"; }
+.pipeline-toggle:hover { color: var(--rack-ink); }
+.workspace {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) clamp(200px, 27vw, 260px);
+  grid-template-areas:
+    "controls controls"
+    "hint hint"
+    "meter portrait"
+    "scope portrait"
+    "log portrait"
+    "stats stats";
+  gap: 12px var(--gap);
+}
+.workspace .mouth-frame { grid-area: portrait; }
+.workspace .transcript { grid-area: log; }
+.workspace .transport { grid-area: controls; }
+.workspace .hint { grid-area: hint; }
+.workspace .wf-plot { display: contents; }
+.workspace .wf-meta { grid-area: meter; min-width: 0; flex-wrap: wrap; }
+.workspace .wf-canvas { grid-area: scope; }
+.wf-canvas[hidden] { display: none; }
+#pipeline-stats { grid-area: stats; }
+.mouth-frame[data-state="error"] { --signal: var(--scope-fail); }
+.mouth-frame[data-state="ended"] { --signal: var(--rack-dim); }
+.workspace[data-view="conversation"] {
+  --portrait: clamp(300px, 37vw, 340px);
+  grid-template-columns: var(--portrait) minmax(0, 1fr);
+  grid-template-areas:
+    "portrait log"
+    "controls meter"
+    "hint hint"
+    "details details"
+    "scope scope"
+    "stats stats";
+}
+[data-view="conversation"] .mouth-frame { flex-direction: column-reverse; }
+[data-view="conversation"] figcaption { justify-content: center; color: var(--rack-ink); }
+[data-view="conversation"] .transcript-lines { height: var(--portrait); }
+[data-view="conversation"] .line { font-size: 15px; }
+[data-view="conversation"] .wf-tokens { display: none; }
+[data-view="conversation"] .wf-meta { align-self: center; justify-content: end; }
+[data-view="conversation"] .talk { width: 100%; }
+.panel .status-line { color: var(--scope-fail); }
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+@media (max-width: 720px) {
+  .workspace {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas: "controls" "hint" "meter" "scope" "log" "portrait" "stats";
+  }
+  .workspace[data-view="conversation"] {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas: "portrait" "controls" "meter" "hint" "log" "details" "scope" "stats";
+  }
+  .workspace .mouth-frame { width: min(100%, 320px); justify-self: center; }
+  [data-view="conversation"] .wf-meta { justify-content: center; }
+  [data-view="conversation"] .transcript-lines { height: 160px; }
+  .wf-level { flex: 1; min-width: 44px; max-width: 160px; }
+  .settings-row input { min-width: 0; }
+  .shell:has(.view-header) { padding: 16px 12px 32px; gap: 16px; }
+  .view-switch button { padding: 7px 9px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .transcript-lines { scroll-behavior: auto; }
+}

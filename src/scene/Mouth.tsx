@@ -140,12 +140,16 @@ export function Mouth({ source, pose, motion }: MouthProps) {
     };
   }, []);
 
+  // VAD changes the visible cue. Screen readers hear one continuous listening phase.
+  const status = pose === "attentive" ? "listening" : pose === "error" ? "Connection failed"
+    : pose === "ended" ? "Conversation ended" : pose ?? "playback";
   return (
     <figure className="mouth-frame" data-state={pose}>
-      <figcaption aria-hidden="true">
-        {pose === "attentive" ? "I hear you" : pose ?? "playback"}
+      <figcaption>
+        <span aria-hidden="true">{pose === "attentive" ? "I hear you" : status}</span>
+        <span className="sr-only" role={pose && pose !== "ready" ? "status" : undefined}>{status}</span>
       </figcaption>
-      <div className="mouth-stack" aria-label="Response articulation">
+      <div className="mouth-stack" aria-hidden="true">
         <div className="character-pose">
           <div className="character-body" style={texture}>
             <div className="character-armor" aria-hidden="true" />

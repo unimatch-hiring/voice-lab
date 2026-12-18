@@ -17,7 +17,7 @@ const COLOR: Record<StageName, string> = {
   playback: "#f72585",
 };
 
-export function Waterfall({ bus }: { bus: EventBus }) {
+export function Waterfall({ bus, expanded = true }: { bus: EventBus; expanded?: boolean }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const levelRef = useRef<HTMLDivElement>(null);
   const tokensRef = useRef<HTMLSpanElement>(null);
@@ -50,6 +50,16 @@ export function Waterfall({ bus }: { bus: EventBus }) {
       raf = requestAnimationFrame(draw);
       const now = performance.now();
       model.prune(now, WINDOW_MS);
+
+      // Level and counter are written straight to the DOM, bypassing React.
+      const level = model.level;
+      smooth += (level - smooth) * (level > smooth ? 0.5 : 0.12);
+      if (levelRef.current) levelRef.current.style.transform = `scaleX(${smooth.toFixed(4)})`;
+      if (tokensRef.current && model.tokens !== lastTokens) {
+        lastTokens = model.tokens;
+        tokensRef.current.textContent = String(model.tokens);
+      }
+      if (canvas.hidden) return;
 
       const dpr = Math.min(window.devicePixelRatio || 1, 2);
       const w = canvas.clientWidth;
@@ -98,14 +108,6 @@ export function Waterfall({ bus }: { bus: EventBus }) {
       ctx.lineTo(Math.round(xOf(now)) + 0.5, h);
       ctx.stroke();
 
-      // Level and counter are written straight to the DOM, bypassing React.
-      const level = model.level;
-      smooth += (level - smooth) * (level > smooth ? 0.5 : 0.12);
-      if (levelRef.current) levelRef.current.style.transform = `scaleX(${smooth.toFixed(4)})`;
-      if (tokensRef.current && model.tokens !== lastTokens) {
-        lastTokens = model.tokens;
-        tokensRef.current.textContent = String(model.tokens);
-      }
     };
 
     raf = requestAnimationFrame(draw);
@@ -115,11 +117,11 @@ export function Waterfall({ bus }: { bus: EventBus }) {
   return (
     <div className="wf-plot">
       <div className="wf-meta">
-        <span>input</span>
-        <span className="wf-level"><span ref={levelRef} className="wf-level-fill" /></span>
-        <span>tokens <b className="readout" ref={tokensRef}>0</b></span>
+        <span>Microphone</span>
+        <span className="wf-level" aria-hidden="true"><span ref={levelRef} className="wf-level-fill" /></span>
+        <span className="wf-tokens">tokens <b className="readout" ref={tokensRef}>0</b></span>
       </div>
-      <canvas ref={canvasRef} className="wf-canvas" />
+      <canvas ref={canvasRef} hidden={!expanded} id="pipeline-plot" className="wf-canvas" />
     </div>
   );
 }

@@ -49,6 +49,9 @@ export function startFailureMessage(e: unknown, engine: Engine = "elevenlabs"): 
 export function App() {
   // The token comes from IndexedDB, i.e. asynchronously, so config lives in state.
   // The first render is offline and flips to live mode once the token is read.
+  const [view, setView] = useState<"conversation" | "debug">("conversation");
+  const [details, setDetails] = useState(false);
+  const debug = view === "debug";
   const [storedToken, setStoredToken] = useState("");
   const [tokenReady, setTokenReady] = useState(false);
   const config = useMemo(() => loadConfig(storedToken), [storedToken]);
@@ -222,12 +225,16 @@ export function App() {
   return (
     <main className="shell">
       <header className="masthead">
-        <h1>voice-lab</h1>
-        <p>
-          Start talking and it answers back. Every stage of the pipeline reports the
-          milliseconds it actually took, and the character articulates the reply from the
-          real loudness of the voice you are hearing.
-        </p>
+        <div className="view-header">
+          <h1>voice-lab</h1>
+          <div className="view-switch" role="group" aria-label="View">
+            <button aria-pressed={!debug} onClick={() => setView("conversation")}>Conversation</button>
+            <button aria-pressed={debug} onClick={() => setView("debug")}>Debug</button>
+          </div>
+        </div>
+        <p>{debug
+          ? "Follow the last six seconds of audio and inspect the timing of each stage."
+          : "Talk to the voice assistant and follow the transcript as you go."}</p>
       </header>
 
       <section className="panel">
@@ -236,7 +243,7 @@ export function App() {
             {config.offline ? "no token" : "live"}
           </span>
           <span className="spacer" />
-          <span>window 6s</span>
+          {debug && <span>window 6s</span>}
           {/* With no token the gate is open anyway, so the toggle would move nothing. */}
           {!config.offline && (
             <button
@@ -268,26 +275,6 @@ export function App() {
             </p>
           )}
 
-          <div className="transport">
-            <button
-              className="talk"
-              data-talking={talking}
-              onClick={toggleConversation}
-              disabled={config.offline || starting}
-            >
-              {talking ? "End conversation" : "Start conversation"}
-            </button>
-            <span className="hint">
-              {config.offline
-                ? "Paste the access token above to start talking."
-                : talking
-                  ? "Speak naturally. A pause ends your turn."
-                  : endedBy === "agent"
-                    ? "The agent ended the conversation. Start again whenever you like."
-                    : "Step 2 — press it, allow the microphone, then just talk."}
-            </span>
-          </div>
-
           {recording && (
             <p className="hint">
               {talking
@@ -296,21 +283,45 @@ export function App() {
             </p>
           )}
 
-          <p className="status-line">{error}</p>
+          {error && <p className="status-line" role="alert">{error}</p>}
 
-          <div className="run">
-            <div className="run-left">
-              <Waterfall bus={bus} />
-              <Transcript bus={bus} />
-            </div>
+          <div className="workspace" data-view={view}>
             <Character
               bus={bus}
               source={mouthSource}
               session={starting ? "connecting" : talking ? "active" : error ? "error" : endedBy ? "ended" : "ready"}
             />
+            <Transcript bus={bus} />
+            <div className="transport">
+              <button
+                className="talk"
+                data-talking={talking}
+                onClick={toggleConversation}
+                disabled={config.offline || starting}
+              >
+                {talking ? "End conversation" : "Start conversation"}
+              </button>
+            </div>
+            <span className="hint">
+                {config.offline
+                  ? "Paste the access token above to start talking."
+                  : talking
+                    ? "Speak naturally. A pause ends your turn."
+                    : endedBy === "agent"
+                      ? "The agent ended the conversation. Start again whenever you like."
+                      : "Step 2 — press it, allow the microphone, then just talk."}
+            </span>
+            {!debug && (
+              <button className="pipeline-toggle" aria-expanded={details}
+                aria-controls="pipeline-plot pipeline-stats" onClick={() => setDetails(!details)}>
+                Pipeline details
+              </button>
+            )}
+            <Waterfall bus={bus} expanded={debug || details} />
+            <div id="pipeline-stats" hidden={!debug && !details}>
+              <StageBreakdown metrics={metrics} />
+            </div>
           </div>
-
-          <StageBreakdown metrics={metrics} />
         </div>
       </section>
 
