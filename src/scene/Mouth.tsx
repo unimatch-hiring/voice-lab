@@ -3,6 +3,7 @@ import { FRAME_KEYS, spriteOf } from "../lib/mouthFrames";
 import { frameOf, step, INITIAL, type MouthState } from "../lib/mouthFrame";
 import { mouthLevel } from "../lib/mouthLevel";
 import { shapeOf } from "../lib/mouthShape";
+import type { CharacterState } from "./characterModel";
 
 /**
  * The character articulating the reply, driven by the sound actually leaving the
@@ -13,7 +14,12 @@ import { shapeOf } from "../lib/mouthShape";
 /** The spectrum of the audio playing right now, or null when nothing is. */
 export type MouthSource = () => Uint8Array | null;
 
-export function Mouth({ source }: { source: MouthSource }) {
+interface MouthProps {
+  source: MouthSource;
+  pose?: CharacterState | "ready" | "connecting";
+}
+
+export function Mouth({ source, pose }: MouthProps) {
   const frames = useRef(new Map<string, HTMLImageElement>());
 
   // The callback lives in a ref and the loop starts once. Depending on the prop
@@ -73,24 +79,30 @@ export function Mouth({ source }: { source: MouthSource }) {
   }, []);
 
   return (
-    <figure className="mouth-frame">
-      <figcaption>playback</figcaption>
+    <figure className="mouth-frame" data-state={pose}>
+      <figcaption aria-live="polite">
+        {pose === "attentive" ? "I hear you" : pose ?? "playback"}
+      </figcaption>
       <div className="mouth-stack" aria-label="Response articulation">
-        {FRAME_KEYS.map((k) => (
-          <img
-            key={k}
-            ref={(el) => {
-              if (el) frames.current.set(k, el);
-              else frames.current.delete(k);
-            }}
-            src={`${import.meta.env.BASE_URL}${spriteOf(k)}`}
-            alt=""
-            draggable={false}
-            // Opacity is only ever 0 or 1. A partial value would composite one
-            // mouth over another, which is where the ghosting came from.
-            style={{ opacity: 0 }}
-          />
-        ))}
+        <div className="character-pose">
+          <div className="character-body">
+            {FRAME_KEYS.map((k) => (
+              <img
+                key={k}
+                ref={(el) => {
+                  if (el) frames.current.set(k, el);
+                  else frames.current.delete(k);
+                }}
+                src={`${import.meta.env.BASE_URL}${spriteOf(k)}`}
+                alt=""
+                draggable={false}
+                // Opacity is only ever 0 or 1. A partial value would composite one
+                // mouth over another, which is where the ghosting came from.
+                style={{ opacity: 0 }}
+              />
+            ))}
+          </div>
+        </div>
       </div>
     </figure>
   );

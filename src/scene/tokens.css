@@ -332,8 +332,6 @@ body {
   .run { grid-template-columns: minmax(0, 1fr); }
 }
 
-/* The character is the playback stage, not a decoration parked underneath it, so
-   it sits inside the run as its own labelled panel. */
 .mouth-frame {
   margin: 0;
   display: flex;
@@ -358,8 +356,14 @@ body {
   width: 7px;
   height: 7px;
   border-radius: 50%;
-  background: var(--stage-playback);
+  background: var(--signal, var(--stage-playback));
 }
+
+.mouth-frame[data-state="ready"] { --signal: var(--rack-dim); }
+.mouth-frame[data-state="connecting"] { --signal: var(--scope-trace); }
+.mouth-frame[data-state="listening"] { --signal: var(--stage-vad); }
+.mouth-frame[data-state="attentive"] { --signal: var(--stage-capture); }
+.mouth-frame[data-state="thinking"] { --signal: #bf8bff; }
 
 .mouth-stack {
   position: relative;
@@ -386,6 +390,74 @@ body {
    stretch it. */
 .mouth-stack {
   max-width: 384px;
+}
+
+.character-pose,
+.character-body {
+  position: absolute;
+  inset: 0;
+}
+
+/* The collar lights share the sprites' coordinate system so they follow both transforms. */
+.character-body::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background:
+    radial-gradient(ellipse 6% 4% at 38.4% 69.3%, #baffffda, #2ddaff66 45%, transparent),
+    radial-gradient(ellipse 6% 4% at 61.6% 69.3%, #baffffda, #2ddaff66 45%, transparent),
+    radial-gradient(ellipse 4% 6% at 32% 58%, #86ffffaa, transparent),
+    radial-gradient(ellipse 4% 6% at 68% 58%, #86ffffaa, transparent);
+  opacity: 0;
+}
+
+[data-state="thinking"] .character-body::after {
+  opacity: 1;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .character-pose {
+    transition: transform 420ms ease-in-out;
+  }
+
+  [data-state="attentive"] .character-pose {
+    transform: translateY(-0.55%) scale(1.014);
+    transition-duration: 220ms;
+  }
+
+  [data-state="thinking"] .character-pose {
+    transform: rotate(-1.05deg) scale(1.02);
+  }
+
+  [data-state="speaking"] .character-pose {
+    transition-duration: 180ms;
+  }
+
+  .character-body::after {
+    transition: opacity 160ms ease-out;
+  }
+
+  [data-state="thinking"] .character-body::after {
+    transition-duration: 480ms;
+  }
+
+  /* Pausing preserves the exact inhale position when a conversation changes pace. */
+  .mouth-frame[data-state] .character-body {
+    animation: breathe 15s ease-in-out infinite paused;
+  }
+
+  .mouth-frame:is([data-state="ready"], [data-state="listening"]) .character-body {
+    animation-play-state: running;
+  }
+}
+
+/* A small amount of zoom keeps the edges inside the frame as the portrait rises. */
+@keyframes breathe {
+  0%, 31%, 68%, 100% { transform: none; }
+  13% { transform: translateY(-0.38%) rotate(0.12deg) scale(1.011); }
+  47% { transform: translateY(-0.46%) rotate(-0.16deg) scale(1.013); }
+  82% { transform: translateY(-0.34%) rotate(-0.06deg) scale(1.009); }
 }
 
 /* ── settings drawer ───────────────────────────────────────────────────── */
