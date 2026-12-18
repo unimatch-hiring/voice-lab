@@ -425,22 +425,30 @@ body {
   transform: translateY(var(--brow-lift, 0%));
 }
 
-/* The collar lights share the sprites' coordinate system so they follow both transforms. */
-.character-body::after {
-  content: "";
+.character-lights {
   position: absolute;
   inset: 0;
   pointer-events: none;
-  background:
-    radial-gradient(ellipse 6% 4% at 38.4% 69.3%, #baffffda, #2ddaff66 45%, transparent),
-    radial-gradient(ellipse 6% 4% at 61.6% 69.3%, #baffffda, #2ddaff66 45%, transparent),
-    radial-gradient(ellipse 4% 6% at 32% 58%, #86ffffaa, transparent),
-    radial-gradient(ellipse 4% 6% at 68% 58%, #86ffffaa, transparent);
-  opacity: 0;
+  --collar-light: 0.12;
+  --chest-light: 0.08;
 }
 
-[data-state="thinking"] .character-body::after {
-  opacity: 1;
+.character-lights .collar { opacity: var(--collar-light); }
+.character-lights .chest { opacity: var(--chest-light); }
+[data-state="connecting"] .character-lights { --collar-light: 0.22; }
+[data-state="listening"] .character-lights { --collar-light: 0.34; }
+[data-state="attentive"] .character-lights { --collar-light: 0.48; }
+[data-state="thinking"] .character-lights { --collar-light: 0.56; }
+[data-state="speaking"] .character-lights { --chest-light: 0.48; }
+:is([data-state="ended"], [data-state="error"]) .character-lights {
+  --chest-light: 0;
+  --collar-light: 0;
+}
+
+@keyframes thinking-light {
+  0% { opacity: 0.35; }
+  45% { opacity: 1; }
+  100% { opacity: var(--collar-light); }
 }
 
 @media (prefers-reduced-motion: no-preference) {
@@ -461,12 +469,15 @@ body {
     transition-duration: 180ms;
   }
 
-  .character-body::after {
-    transition: opacity 160ms ease-out;
+  .character-lights g { transition: opacity 170ms ease-out; }
+  [data-state="attentive"] .character-lights {
+    --collar-light: calc(0.38 + var(--voice, 0) * 0.58);
   }
-
-  [data-state="thinking"] .character-body::after {
-    transition-duration: 480ms;
+  [data-state="speaking"] .character-lights {
+    --chest-light: calc(0.22 + var(--reply, 0) * 0.78);
+  }
+  [data-state="thinking"] .character-lights .collar {
+    animation: thinking-light 1.6s ease-in-out;
   }
 
   /* Pausing preserves the exact inhale position when a conversation changes pace. */

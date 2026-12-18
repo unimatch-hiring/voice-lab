@@ -306,7 +306,7 @@ export function App() {
             <Character
               bus={bus}
               source={mouthSource}
-              session={starting ? "connecting" : talking ? "active" : "ready"}
+              session={starting ? "connecting" : talking ? "active" : error ? "error" : endedBy ? "ended" : "ready"}
             />
           </div>
 

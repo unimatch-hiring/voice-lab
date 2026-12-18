@@ -11,6 +11,7 @@ const MAX_THINK_MS = 12_000;
 const MAX_ATTENTIVE_MS = 12_000;
 
 export interface CharacterMotion {
+  input?: number;
   nodAt?: number;
   handoff?: "cut" | "ease";
 }
@@ -44,6 +45,7 @@ export function observeCharacter(
 
   function cancelGesture() {
     listener.reset();
+    motion.input = 0;
     motion.nodAt = undefined;
   }
 
@@ -69,7 +71,8 @@ export function observeCharacter(
     if (event.type === "audio-level") {
       if (speech.size && !document.hidden) {
         sampled = true;
-        if (activity(event) >= 0.5) {
+        motion.input = activity(event);
+        if (motion.input >= 0.5) {
           listener.voice();
           // Renew attention during long answers only on fresh voice evidence.
           if (state === "attentive" && event.at - lastRenewal >= 1000) {
@@ -127,6 +130,7 @@ export function observeCharacter(
       speech.add(event.stage);
       if (speech.size === 1) schedule("attentive", CONFIRM_MS);
     } else if (speech.delete(event.stage) && speech.size === 0) {
+      motion.input = 0;
       if (!sampled) listener.endLane();
       listener.quiet();
       clearTimeout(timer);

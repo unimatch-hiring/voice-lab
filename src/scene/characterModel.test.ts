@@ -247,3 +247,21 @@ test("only a confirmed interruption cuts a gesture and holds attention across tu
   expect(motion.handoff).toBe("ease");
   expect(changes.at(-1)).toBe("listening");
 });
+
+test("lighting normalizes each input source only inside candidate speech", () => {
+  stop();
+  const motion: import("./characterModel").CharacterMotion = {};
+  stop = observeCharacter(bus, () => {}, motion);
+  answer(50, "rms", 1);
+  expect(motion.input).toBeUndefined();
+  start("stt");
+  for (const [kind, level] of [["vad", 0.5], ["volume", 0.12], ["rms", 0.03]] as const) {
+    answer(50, kind, level);
+    expect(motion.input).toBeCloseTo(0.5);
+  }
+  answer(50, "rms", 0.9);
+  expect(motion.input).toBe(1);
+  start("playback");
+  answer(50, "vad", 1);
+  expect(motion.input).toBe(0);
+});

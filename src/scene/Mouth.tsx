@@ -4,6 +4,7 @@ import { frameOf, step, INITIAL, type MouthState } from "../lib/mouthFrame";
 import { mouthLevel } from "../lib/mouthLevel";
 import { shapeOf } from "../lib/mouthShape";
 import { SpeechMotion } from "../lib/speechMotion";
+import { CharacterLighting } from "./CharacterLighting";
 import { CharacterEyes } from "./CharacterEyes";
 import type { CharacterMotion, CharacterState } from "./characterModel";
 
@@ -19,10 +20,11 @@ export type MouthSource = () => Uint8Array | null;
 interface MouthProps {
   source: MouthSource;
   motion?: CharacterMotion;
-  pose?: CharacterState | "ready" | "connecting";
+  pose?: CharacterState | "ready" | "connecting" | "error" | "ended";
 }
 
 export function Mouth({ source, pose, motion }: MouthProps) {
+  const lights = useRef<SVGSVGElement>(null);
   const head = useRef<HTMLDivElement>(null);
   const frames = useRef(new Map<string, HTMLImageElement>());
 
@@ -37,6 +39,15 @@ export function Mouth({ source, pose, motion }: MouthProps) {
 
   useEffect(() => {
     const reduced = window.matchMedia?.("(prefers-reduced-motion: reduce)");
+    let input = 0;
+    let lightLevels = "";
+    function light(voice: number, reply: number) {
+      const levels = voice.toFixed(2) + ":" + reply.toFixed(2);
+      if (levels === lightLevels) return;
+      lightLevels = levels;
+      lights.current!.style.setProperty("--voice", voice.toFixed(2));
+      lights.current!.style.setProperty("--reply", reply.toFixed(2));
+    }
     let raf = 0;
     let state: MouthState = INITIAL;
     let speech: SpeechMotion | undefined;
@@ -75,6 +86,9 @@ export function Mouth({ source, pose, motion }: MouthProps) {
         if (speech.energy + Math.abs(speech.tilt) + speech.beat < 0.01) speech = undefined;
       } else speech = undefined;
 
+      input += ((motion?.input ?? 0) - input) * (1 - Math.exp(-dt / 140));
+      light(reduced?.matches ? 0 : input, speech?.energy ?? 0);
+
       let dip = 0;
       if (motion?.nodAt !== undefined) {
         const phase = (now - motion.nodAt) / 460;
@@ -100,6 +114,8 @@ export function Mouth({ source, pose, motion }: MouthProps) {
     const onHidden = () => {
       if (document.visibilityState !== "hidden") return;
       speech = undefined;
+      input = 0;
+      light(0, 0);
       head.current!.style.transform = "";
       head.current!.style.removeProperty("--brow-lift");
       state = { ...INITIAL, shape: state.shape };
@@ -146,6 +162,7 @@ export function Mouth({ source, pose, motion }: MouthProps) {
                 style={{ backgroundImage: `url(${import.meta.env.BASE_URL}${MOUTH_SPRITES.rest})` }} />
               <CharacterEyes />
             </div>
+            <CharacterLighting ref={lights} />
           </div>
         </div>
       </div>

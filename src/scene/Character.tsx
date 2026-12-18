@@ -6,14 +6,14 @@ import { Mouth, type MouthSource } from "./Mouth";
 interface CharacterProps {
   bus: EventBus;
   source: MouthSource;
-  session: "ready" | "connecting" | "active";
+  session: "ready" | "connecting" | "active" | "error" | "ended";
 }
 
 export function Character({ bus, source, session }: CharacterProps) {
   const motion = useRef<CharacterMotion>({});
   const [state, setState] = useState<CharacterState>("listening");
   // The greeting can start before the session's start promise resolves.
-  const connectedOrStarting = session !== "ready";
+  const connectedOrStarting = session === "active" || session === "connecting";
 
   useEffect(() => {
     setState("listening");
