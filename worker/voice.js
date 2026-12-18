@@ -27,16 +27,29 @@ export const CAPPED_ENGINE = "deepgram";
 export const MAX_OPEN_SESSIONS = 2;
 /** One Deepgram conversation; a socket kept alive on KeepAlive would otherwise run for as long as it is held. */
 export const MAX_DEEPGRAM_CONVERSATION_MINUTES = 60;
+/** ElevenLabs is not capped in dollars, so its length is what bounds one conversation's bill. */
+export const MAX_ELEVENLABS_CONVERSATION_MINUTES = 90;
+const MAX_CONVERSATION_MINUTES = {
+  deepgram: MAX_DEEPGRAM_CONVERSATION_MINUTES,
+  elevenlabs: MAX_ELEVENLABS_CONVERSATION_MINUTES,
+};
+/**
+ * A conversation outlives its key by this much at most: a sentence's worth, not hours. Once KV
+ * drops the key it is out of the admin list and cannot be revoked, so the relay has to end it.
+ */
+export const EXPIRED_KEY_GRACE_MS = 5 * 60_000;
 
 // Close reasons reach the page; one is capped at 123 bytes.
 export const VOICE_BUDGET_REASON =
   `This key has used its Deepgram voice budget of $${VOICE_BUDGET_USD}. Ask the interviewer for a new key.`;
 export const VOICE_BUSY_REASON =
   `This key already has ${MAX_OPEN_SESSIONS} conversations open. End one, then start again.`;
-export const VOICE_TOO_LONG_REASON =
-  `This conversation reached its ${MAX_DEEPGRAM_CONVERSATION_MINUTES}-minute limit. Start a new one to go on.`;
+export const voiceTooLongReason = (engine) =>
+  `This conversation reached its ${MAX_CONVERSATION_MINUTES[engine]}-minute limit. Start a new one to go on.`;
 export const KEY_GONE_REASON = "This key is no longer valid. Ask the interviewer for a new key.";
+export const KEY_EXPIRED_REASON = "This key has expired. Ask the interviewer for a new key.";
 export const VOICE_METER_WRITE_REASON = "Voice usage could not be recorded. Try again in a minute.";
+export const KEY_UNCHECKED_REASON = "This key could not be checked. Start the conversation again in a minute.";
 export const VOICE_METER_UNAVAILABLE =
   "Voice usage cannot be checked right now, so a new conversation cannot start. " +
   "Try again in a minute; if it repeats, tell the interviewer.";
@@ -80,6 +93,9 @@ export const openSessions = (sessions, now = Date.now()) =>
  * the budget and the open sessions are checked and the session recorded as one step.
  */
 export function openVoiceSession(kv, { session, nonce, nonceExpires }, now = Date.now()) {
+  // Before the spent nonces are pruned: an expired one is gone from the list, so a replay
+  // arriving at that moment would otherwise pass as unused.
+  if (!(nonceExpires > now)) return { ok: false, refused: "ticket_expired" };
   const nonces = Object.fromEntries(Object.entries(kv.get("nonces") ?? {}).filter(([, until]) => until > now));
   if (Object.hasOwn(nonces, nonce)) return { ok: false, refused: "ticket_used" };
   kv.put("nonces", { ...nonces, [nonce]: nonceExpires });
@@ -262,14 +278,16 @@ export async function voiceLeftForNewConversation(env, keyId, engine) {
 
 /**
  * Re-reads the meter while a conversation runs: marks the session seen, ends it when the key is
- * revoked, and for Deepgram when the budget is spent or the conversation hits its length limit.
- * A failed Deepgram read does not cut the interview: what is left is estimated from the last
- * good read at Deepgram's price. Calls `onEnd(logReason, closeReason)` at most once; returns
- * the function that stops watching.
+ * revoked or expired, when it hits its length limit, and for Deepgram when the budget is spent.
+ * Revocation is seen by reading the key from KV at every recheck, so it takes up to a recheck
+ * plus KV's propagation. A failed Deepgram read does not cut the interview: what is left is
+ * estimated from the last good read at Deepgram's price. Calls `onEnd(logReason, closeReason)`
+ * at most once; returns the function that stops watching.
  */
 export function watchVoiceBudget(env, key, engine, usage, leftUsd, onEnd) {
   const capped = engine === CAPPED_ENGINE;
-  const endsAt = usage.startedAt + MAX_DEEPGRAM_CONVERSATION_MINUTES * 60_000;
+  const endsAt = usage.startedAt + MAX_CONVERSATION_MINUTES[engine] * 60_000;
+  const keyEndsAt = (key.record.expiresAt ?? 0) + EXPIRED_KEY_GRACE_MS;
   let timer = null;
   let stopped = false;
   let failures = 0;
@@ -281,33 +299,35 @@ export function watchVoiceBudget(env, key, engine, usage, leftUsd, onEnd) {
   };
   const schedule = () => {
     if (stopped) return;
-    if (!capped) {
-      timer = setTimeout(recheck, RECHECK_MS);
-      return;
-    }
     const now = Date.now();
-    if (now >= endsAt) return finish("voice_conversation_too_long", VOICE_TOO_LONG_REASON);
-    const left = known.leftUsd - ((now - known.at) / 60_000) * PER_MINUTE[engine];
-    if (left <= 0) return finish("voice_budget_exhausted", VOICE_BUDGET_REASON);
-    const untilEmpty = (left / PER_MINUTE[engine]) * 60_000;
-    timer = setTimeout(recheck, Math.max(1_000, Math.min(RECHECK_MS, untilEmpty, endsAt - now)));
+    if (now >= keyEndsAt) return finish("key_expired", KEY_EXPIRED_REASON);
+    if (now >= endsAt) return finish("voice_conversation_too_long", voiceTooLongReason(engine));
+    let wait = Math.min(RECHECK_MS, endsAt - now, keyEndsAt - now);
+    if (capped) {
+      const left = known.leftUsd - ((now - known.at) / 60_000) * PER_MINUTE[engine];
+      if (left <= 0) return finish("voice_budget_exhausted", VOICE_BUDGET_REASON);
+      wait = Math.min(wait, (left / PER_MINUTE[engine]) * 60_000);
+    }
+    timer = setTimeout(recheck, Math.max(1_000, wait));
   };
-  const revoked = async () => {
+  /** "revoked", "unreadable", or null. A key that cannot be read ends the call: it may have been revoked. */
+  const keyState = async () => {
     try {
       // KV drops an expired key on its own, so a key gone before its expiry is a revoked one;
-      // expiry mid-interview must not cut the conversation.
-      return !(await liveKeyById(key.id, env)) && Date.now() < key.record.expiresAt;
+      // past the expiry the grace above decides.
+      return !(await liveKeyById(key.id, env)) && Date.now() < key.record.expiresAt ? "revoked" : null;
     } catch (error) {
       meterError("key_unreadable", { keyId: key.id, engine, detail: detailOf(error) });
-      return false;
+      return "unreadable";
     }
   };
   const recheck = async () => {
     // Before the meter, so a meter that is down does not keep a revoked key talking.
-    const gone = await revoked();
+    const state = await keyState();
     // The socket may have closed while KV answered; a report now would bring the session back.
     if (stopped) return;
-    if (gone) return finish("key_invalid", KEY_GONE_REASON);
+    if (state === "revoked") return finish("key_invalid", KEY_GONE_REASON);
+    if (state === "unreadable") return finish("key_unreadable", KEY_UNCHECKED_REASON);
     try {
       await usage.seen();
       if (capped) known = { leftUsd: await voiceLeftUsd(env, key.id), at: Date.now() };

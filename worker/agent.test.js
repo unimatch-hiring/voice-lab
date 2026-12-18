@@ -4,8 +4,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import worker, { LlmBudget } from "./index.js";
 import { DEEPGRAM_MODELS, TICKET_TTL_SECONDS } from "./agent.js";
 import {
-  DEEPGRAM_USD_PER_MINUTE, KEY_GONE_REASON, MAX_DEEPGRAM_CONVERSATION_MINUTES, VOICE_BUDGET_REASON, VOICE_BUDGET_USD,
-  VOICE_BUSY_REASON, VOICE_METER_UNAVAILABLE, VOICE_METER_WRITE_REASON, VOICE_TOO_LONG_REASON,
+  DEEPGRAM_USD_PER_MINUTE, EXPIRED_KEY_GRACE_MS, KEY_EXPIRED_REASON, KEY_GONE_REASON, KEY_UNCHECKED_REASON,
+  MAX_DEEPGRAM_CONVERSATION_MINUTES,
+  MAX_ELEVENLABS_CONVERSATION_MINUTES, VOICE_BUDGET_REASON, VOICE_BUDGET_USD, VOICE_BUSY_REASON, VOICE_METER_UNAVAILABLE,
+  VOICE_METER_WRITE_REASON, voiceTooLongReason,
 } from "./voice.js";
 
 const ORIGIN = "http://localhost:5173";
@@ -370,14 +372,44 @@ describe("relaying the conversation", () => {
     expect(url.searchParams.has("ticket")).toBe(false);
   });
 
-  it("carries frames both ways, text and binary", async () => {
+  it("carries the SDK's frames both ways", async () => {
     const { server, upstream } = await connected();
     const audio = new Uint8Array([1, 2, 3]).buffer;
     server.receive('{"type":"conversation_initiation_client_data"}');
-    server.receive(audio);
+    server.receive('{"user_audio_chunk":"AAEC"}');
+    server.receive('{"type":"pong","event_id":3}');
     upstream.receive('{"type":"conversation_initiation_metadata"}');
-    expect(upstream.sent).toEqual(['{"type":"conversation_initiation_client_data"}', audio]);
-    expect(server.sent).toEqual(['{"type":"conversation_initiation_metadata"}']);
+    upstream.receive(audio);
+    expect(upstream.sent).toEqual([
+      '{"type":"conversation_initiation_client_data"}', '{"user_audio_chunk":"AAEC"}', '{"type":"pong","event_id":3}',
+    ]);
+    expect(server.sent).toEqual(['{"type":"conversation_initiation_metadata"}', audio]);
+  });
+
+  it("lets the page set the prompt and nothing else that could change the price", async () => {
+    const { server, upstream } = await connected();
+    server.receive(JSON.stringify({
+      type: "conversation_initiation_client_data",
+      conversation_config_override: {
+        agent: { prompt: { prompt: "You are a test interviewer.", llm: "gpt-6-terra" }, first_message: "Hi" },
+        tts: { voice_id: "premium-voice", model_id: "eleven_v4" },
+        conversation: { text_only: false },
+      },
+      custom_llm_extra_body: { model: "dearer" },
+    }));
+    expect(JSON.parse(upstream.sent[0])).toEqual({
+      type: "conversation_initiation_client_data",
+      conversation_config_override: { agent: { prompt: { prompt: "You are a test interviewer." } } },
+    });
+  });
+
+  it("drops page frames ElevenLabs has no use for: unknown types, binary, not JSON", async () => {
+    const { server, upstream } = await connected();
+    server.receive('{"type":"agent_config_update","llm":"dearer"}');
+    server.receive(new Uint8Array([1, 2, 3]).buffer);
+    server.receive("not json");
+    server.receive('{"user_audio_chunk":"AAEC","conversation_config_override":{"tts":{"voice_id":"x"}}}');
+    expect(upstream.sent).toEqual(['{"user_audio_chunk":"AAEC"}']);
   });
 
   it("hands the agent's 3000 to the page with its reason", async () => {
@@ -494,6 +526,27 @@ describe("relaying a Deepgram conversation", () => {
     expect(sent.agent.think.functions[0].name).toBe("now");
     expect(sent.agent.greeting).toBe("Hello.");
     expect(sent.audio).toEqual(settings.audio);
+  });
+
+  it("ignores function entries that are not objects instead of failing the call", async () => {
+    const { server, upstream } = await connected();
+    const think = { ...settings.agent.think, functions: [null, 7, { name: "now", endpoint: { url: "https://x.test" } }] };
+    server.receive(JSON.stringify({ ...settings, agent: { ...settings.agent, think } }));
+    expect(JSON.parse(upstream.sent[0]).agent.think.functions).toEqual([{ name: "now" }]);
+  });
+
+  it("strips a function's endpoint, so Deepgram calls no URL of the page's choosing with our account", async () => {
+    const { server, upstream } = await connected();
+    const fn = {
+      name: "now",
+      description: "Current time",
+      parameters: { type: "object" },
+      endpoint: { url: "https://anywhere.example.test/hook", method: "post", headers: { authorization: "x" } },
+    };
+    server.receive(JSON.stringify({ ...settings, agent: { ...settings.agent, think: { ...settings.agent.think, functions: [fn] } } }));
+    expect(JSON.parse(upstream.sent[0]).agent.think.functions).toEqual([
+      { name: "now", description: "Current time", parameters: { type: "object" } },
+    ]);
   });
 
   it.each(["UpdateSpeak", "UpdateThink"])("ends the call on %s instead of switching models", async (type) => {
@@ -894,29 +947,52 @@ describe("a running conversation, rechecked", () => {
   });
 
   it.each([
+    ["ElevenLabs", "/agent/token", "vibe_el", upgrade],
+    ["Deepgram", "/deepgram-token", "vibe_dg", dgUpgrade],
+  ])("a %s conversation ends when its key cannot be read: it may have been revoked", async (_, path, token, toRequest) => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    const e = env();
+    const url = await socketUrl(e, { path, token });
+    const { server, upstream } = stubSockets();
+    vi.spyOn(console, "log").mockImplementation(() => {});
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    await worker.fetch(toRequest(url), e);
+    e.KEYS.get = async () => {
+      throw new Error("KV unavailable");
+    };
+
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(server.closed).toEqual({ code: 1008, reason: KEY_UNCHECKED_REASON });
+    expect(upstream.closed.code).toBe(1000);
+  });
+
+  it.each([
     ["ElevenLabs", "/agent/token", "vibe_el", upgrade, "elevenlabs"],
     ["Deepgram", "/deepgram-token", "vibe_dg", dgUpgrade, "deepgram"],
-  ])("the key expiring does not end a running %s conversation", async (_, path, token, toRequest, engine) => {
+  ])("a running %s conversation ends a few minutes after its key expires", async (_, path, token, toRequest, engine) => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
     const e = env();
     e.KEYS.store.set(keyName(token), JSON.stringify({ engine, expiresAt: Date.now() + 2 * 60_000 }));
     const url = await socketUrl(e, { path, token });
-    const { server } = stubSockets();
+    const { server, upstream } = stubSockets();
+    vi.spyOn(console, "log").mockImplementation(() => {});
     await worker.fetch(toRequest(url), e);
 
     await vi.advanceTimersByTimeAsync(3 * 60_000);
-    expect(server.closed, "past the expiry, still in KV").toBeNull();
-    // KV drops the key by its TTL a little later.
+    // KV drops the key by its TTL; that is not a revocation.
     e.KEYS.store.delete(keyName(token));
-    await vi.advanceTimersByTimeAsync(3 * 60_000);
-    expect(server.closed, "gone from KV after its expiry").toBeNull();
+    await vi.advanceTimersByTimeAsync(EXPIRED_KEY_GRACE_MS - 2 * 60_000);
+    expect(server.closed, "inside the grace after the expiry").toBeNull();
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(server.closed).toEqual({ code: 1008, reason: KEY_EXPIRED_REASON });
+    expect(upstream.closed.code).toBe(1000);
   });
 
-  it("a key that expires mid-conversation keeps the Deepgram ceiling: the conversation ends on $5", async () => {
+  it("a key that expires mid-conversation keeps the Deepgram ceiling: inside the grace the call ends on $5", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
     const e = env();
     e.KEYS.store.set(keyName("vibe_dg"), JSON.stringify({ engine: "deepgram", expiresAt: Date.now() + 2 * 60_000 }));
-    await spentOnVoice(e, "vibe_dg", VOICE_BUDGET_USD - 1);
+    await spentOnVoice(e, "vibe_dg", VOICE_BUDGET_USD - 4 * DEEPGRAM_USD_PER_MINUTE);
     const url = await socketUrl(e, { path: "/deepgram-token", token: "vibe_dg" });
     const { server, upstream } = stubSockets();
     vi.spyOn(console, "log").mockImplementation(() => {});
@@ -925,10 +1001,10 @@ describe("a running conversation, rechecked", () => {
     await vi.advanceTimersByTimeAsync(3 * 60_000);
     e.KEYS.store.delete(keyName("vibe_dg"));
     expect((await voiceOf(e, "vibe_dg"))[0], "the expiry alarm keeps a running session").toMatchObject({ engine: "deepgram" });
-    await vi.advanceTimersByTimeAsync(10 * 60_000);
-    expect(server.closed, "$1 of Deepgram is 13⅓ minutes").toBeNull();
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(server.closed, "four minutes of Deepgram were left").toBeNull();
     await vi.advanceTimersByTimeAsync(60_000);
-    expect(server.closed).toEqual({ code: 1008, reason: VOICE_BUDGET_REASON });
+    expect(server.closed, "the budget, not the grace, ends it").toEqual({ code: 1008, reason: VOICE_BUDGET_REASON });
     expect(upstream.closed.code).toBe(1000);
   });
 
@@ -980,20 +1056,25 @@ describe("a running conversation, rechecked", () => {
     await vi.advanceTimersByTimeAsync((MAX_DEEPGRAM_CONVERSATION_MINUTES - 1) * 60_000);
     expect(server.closed, "$5 of Deepgram is 66⅔ minutes, the limit comes first").toBeNull();
     await vi.advanceTimersByTimeAsync(60_000);
-    expect(server.closed).toEqual({ code: 1008, reason: VOICE_TOO_LONG_REASON });
+    expect(server.closed).toEqual({ code: 1008, reason: voiceTooLongReason("deepgram") });
     expect(upstream.closed.code).toBe(1000);
     expect(log.mock.calls.map(([l]) => JSON.parse(l).reason)).toContain("voice_conversation_too_long");
   });
 
-  it("an ElevenLabs conversation has no length limit", async () => {
+  it(`an ElevenLabs conversation ends at ${MAX_ELEVENLABS_CONVERSATION_MINUTES} minutes, though it has no dollar cap`, async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
     const e = env();
     e.KEYS.store.set(keyName("vibe_el"), JSON.stringify({ engine: "elevenlabs", expiresAt: Date.now() + 3 * 3600_000 }));
     const url = await socketUrl(e);
-    const { server } = stubSockets();
+    const { server, upstream } = stubSockets();
+    vi.spyOn(console, "log").mockImplementation(() => {});
     await worker.fetch(upgrade(url), e);
-    await vi.advanceTimersByTimeAsync(2 * MAX_DEEPGRAM_CONVERSATION_MINUTES * 60_000);
+
+    await vi.advanceTimersByTimeAsync((MAX_ELEVENLABS_CONVERSATION_MINUTES - 1) * 60_000);
     expect(server.closed).toBeNull();
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(server.closed).toEqual({ code: 1008, reason: voiceTooLongReason("elevenlabs") });
+    expect(upstream.closed.code).toBe(1000);
   });
 
   it("revoking the key ends the conversation even while the meter is down", async () => {

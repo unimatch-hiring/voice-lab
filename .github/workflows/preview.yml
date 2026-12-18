@@ -155,7 +155,10 @@ jobs:
           body=$(printf '%s\n\nPreview of `%s`: %s/branch/%s/\n\nBuilt from %s. Paste an interview key on the page to talk to it. The admin page is not available in previews.' \
             "$marker" "$BRANCH" "$PREVIEWS_URL" "$SLUG" "${GITHUB_SHA:0:7}")
 
-          existing=$(gh api "repos/$REPO/issues/$pr/comments" --jq "map(select(.body | startswith(\"$marker\")))[0].id // empty")
+          # The marker alone is not enough: anyone can post a comment that starts with it.
+          ids=$(gh api --paginate "repos/$REPO/issues/$pr/comments" \
+            --jq ".[] | select(.user.login == \"github-actions[bot]\" and (.body | startswith(\"$marker\"))) | .id")
+          existing=${ids%%$'\n'*}
           if [ -n "$existing" ]; then
             gh api -X PATCH "repos/$REPO/issues/comments/$existing" -f body="$body" --silent
           else

@@ -420,7 +420,10 @@ describe("spending in the admin list", () => {
 
   async function adminEnv(e) {
     await e.KEYS.put("admin:interviewer@example.com", "U0TEST");
-    await e.KEYS.put(`sess2:${await sha256(SESSION)}`, "interviewer@example.com");
+    const issuedAt = Date.now();
+    await e.KEYS.put(`sess3:${await sha256(SESSION)}`, JSON.stringify({
+      email: "interviewer@example.com", slack: "U0TEST", issuedAt, expiresAt: issuedAt + 3600_000,
+    }));
     return e;
   }
 

@@ -11,6 +11,8 @@ vi.mock("./lib/tokenStore", () => ({
     cleared();
     return Promise.resolve();
   },
+  loadAdminDevice: async () => "",
+  saveAdminDevice: async () => {},
 }));
 
 const FULL_KEY = "vibe_0123456789abcdef0123456789abcdef0123456789abcdef";
@@ -62,6 +64,30 @@ describe("signing out of the admin page", () => {
     expect(await screen.findByLabelText(/work email/i)).toBeTruthy();
     expect(cleared).toHaveBeenCalled();
   });
+
+  it("says the session is still alive on the server when the Worker could not end it", async () => {
+    worker((url) => {
+      if (url.endsWith("/admin/signout")) throw new TypeError("Failed to fetch");
+      return Response.json({ keys: [] });
+    });
+    render(<Admin />);
+
+    fireEvent.click(await screen.findByRole("button", { name: /sign out/i }));
+
+    expect(await screen.findByText(/server could not be reached/i)).toBeTruthy();
+  });
+
+  it("shows no such warning when the Worker ended the session", async () => {
+    worker((url) =>
+      url.endsWith("/admin/signout") ? Response.json({ ok: true }) : Response.json({ keys: [] }),
+    );
+    render(<Admin />);
+
+    fireEvent.click(await screen.findByRole("button", { name: /sign out/i }));
+
+    expect(await screen.findByLabelText(/work email/i)).toBeTruthy();
+    expect(screen.queryByText(/server could not be reached/i)).toBeNull();
+  });
 });
 
 describe("the key list", () => {
@@ -73,6 +99,27 @@ describe("the key list", () => {
     expect(screen.getAllByRole("columnheader").map((th) => th.textContent)).toEqual([
       "Candidate", "Key", "Left", "Last activity", "LLM", "Deepgram", "ElevenLabs", "Engine", "Actions",
     ]);
+  });
+
+  it("keeps Revoke unpressable while an engine switch of the key is on its way", async () => {
+    worker((url, init) =>
+      init?.method === "PATCH" ? new Promise<Response>(() => {}) : Response.json({ keys: [LISTED] }),
+    );
+    render(<Admin />);
+    await screen.findByText(LISTED.hint);
+
+    fireEvent.click(screen.getByRole("button", { name: /switch to deepgram/i }));
+
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: /revoke key/i }).hasAttribute("disabled")).toBe(true),
+    );
+  });
+
+  it("names the admin who minted the key", async () => {
+    worker(() => Response.json({ keys: [{ ...LISTED, issuedBy: "minter@example.test" }] }));
+    render(<Admin />);
+
+    expect(await screen.findByText(/by minter@example\.test/)).toBeTruthy();
   });
 
   it("does not call a key that has spent money unused when no activity is on record", async () => {

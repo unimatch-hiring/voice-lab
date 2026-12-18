@@ -16,6 +16,8 @@ export interface InterviewKey {
   /** The first and last few characters, to tell keys apart on screen. */
   hint: string;
   label: string;
+  /** The admin who minted it; empty for keys minted before keys named their issuer. */
+  issuedBy?: string;
   engine: Engine;
   issuedAt: number;
   expiresAt: number;
@@ -64,34 +66,51 @@ export class AdminUnauthorized extends Error {
   }
 }
 
+/** The sign-in request a code is bound to; the label is how the Slack DM names it. */
+export interface CodeRequest {
+  request: string;
+  label: string;
+}
+
 /** Asks for a Slack code. The answer is the same for any address, so it cannot enumerate us. */
 export async function requestCode(
   workerUrl: string,
   email: string,
+  device = "",
   fetchImpl: FetchLike = fetch,
-): Promise<void> {
-  await fetchImpl(`${workerUrl}/admin/signin`, {
+): Promise<CodeRequest> {
+  const r = await fetchImpl(`${workerUrl}/admin/signin`, {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ email }),
+    body: JSON.stringify(device ? { email, device } : { email }),
   });
+  if (!r.ok) throw new Error(`sign-in request failed: ${r.status}`);
+  return (await r.json()) as CodeRequest;
 }
 
-/** Trades the code for a session token, or throws AdminUnauthorized. */
+export interface Granted {
+  session: string;
+  /** Marks this browser as one the admin signs in from; opens nothing by itself. */
+  device: string;
+}
+
+/** Trades the code, for the request it was sent to, for a session; or throws AdminUnauthorized. */
 export async function verifyCode(
   workerUrl: string,
   email: string,
   code: string,
+  request: string,
   fetchImpl: FetchLike = fetch,
-): Promise<string> {
+): Promise<Granted> {
   const r = await fetchImpl(`${workerUrl}/admin/verify`, {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ email, code }),
+    body: JSON.stringify({ email, code, request }),
   });
   if (r.status === 401) throw new AdminUnauthorized();
   if (!r.ok) throw new Error(`verify failed: ${r.status}`);
-  return ((await r.json()) as { session: string }).session;
+  const { session, device } = (await r.json()) as Partial<Granted>;
+  return { session: session ?? "", device: device ?? "" };
 }
 
 export function createAdminClient(
@@ -154,6 +173,7 @@ export function pendingRow(k: IssuedKey): InterviewKey {
     id: k.id,
     hint: k.hint,
     label: k.label,
+    issuedBy: k.issuedBy,
     engine: k.engine,
     budgetUsd: k.budgetUsd,
     issuedAt: k.issuedAt,

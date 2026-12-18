@@ -54,6 +54,27 @@ export async function liveKeyById(id, env) {
   return record.expiresAt > Date.now() ? { id, record } : null;
 }
 
+const REVOKED_PREFIX = "revoked:";
+/** Longer than any key lives (24 hours). */
+const REVOKED_FOR_SECONDS = 25 * 3600;
+
+export const isRevoked = async (id, env) => (await env.KEYS.get(`${REVOKED_PREFIX}${id}`)) !== null;
+
+/** The marker goes first, so a write racing the revoke, such as an engine switch, can see it and undo itself. */
+export async function revokeStoredKey(id, name, env) {
+  await env.KEYS.put(`${REVOKED_PREFIX}${id}`, String(Date.now()), { expirationTtl: REVOKED_FOR_SECONDS });
+  await env.KEYS.delete(name);
+}
+
+/** Live keys the person minted, as { id, name }; keys minted before keys named their issuer are not found. */
+export async function keysIssuedBy(email, env) {
+  const stored = await storedKeys(env);
+  const records = await Promise.all(stored.map(async ({ name }) => JSON.parse((await env.KEYS.get(name)) ?? "{}")));
+  return stored
+    .filter((_, i) => records[i].issuedBy === email && records[i].expiresAt > Date.now())
+    .map(({ id, name }) => ({ id, name }));
+}
+
 /** The KV name of the key whose id this is, or null. */
 export async function keyNameById(id, env) {
   return (await env.KEYS.get(keyName(id))) !== null ? keyName(id) : null;

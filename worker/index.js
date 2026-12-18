@@ -6,10 +6,10 @@ import { guard } from "./guard.js";
 import { noteActivity } from "./activity.js";
 import { LLM_PATHS, MAX_BUDGET_USD, budgetUsdOf, handleLlm, parseBudget, spentUsd } from "./llm.js";
 import {
-  AGENT_SOCKET_PATH, DEEPGRAM_SOCKET_PATH, agentConfigMissing, deepgramConfigMissing,
+  AGENT_SOCKET_PATH, DEEPGRAM_SOCKET_PATH, ENGINES, agentConfigMissing, deepgramConfigMissing, engineOf,
   handleAgentSocket, handleDeepgramSocket, issueTicket, socketUrl,
 } from "./agent.js";
-import { keyHint, keyName, keyNameById, liveKey, storedKeys } from "./keys.js";
+import { isRevoked, keyHint, keyName, keyNameById, liveKey, revokeStoredKey, storedKeys } from "./keys.js";
 import {
   CAPPED_ENGINE, VOICE_BUDGET_REASON, VOICE_BUDGET_USD, VOICE_METER_UNAVAILABLE, meterError,
   voiceLeftForNewConversation, voiceUsage,
@@ -72,7 +72,7 @@ function corsHeaders(req, env) {
 
   return {
     "access-control-allow-origin": origin,
-    "access-control-allow-headers": "content-type,authorization,x-vibe-token,x-admin-token,x-admin-session",
+    "access-control-allow-headers": "content-type,authorization,x-vibe-token,x-admin-session",
     "access-control-allow-methods": "GET,POST,PATCH,DELETE,OPTIONS",
     "access-control-max-age": "86400", // a day: no preflight on every request
     vary: "Origin",
@@ -91,27 +91,6 @@ function issuedKey() {
   return `vibe_${body}`;
 }
 
-/**
- * Timing-safe string comparison. `===` on secrets leaks their length and first
- * differing byte through response timing, which is enough to guess a token
- * byte by byte against a Worker that answers in milliseconds.
- */
-function secretEquals(a, b) {
-  if (typeof a !== "string" || typeof b !== "string") return false;
-  const enc = new TextEncoder();
-  const left = enc.encode(a);
-  const right = enc.encode(b);
-  if (left.length !== right.length) return false;
-  let diff = 0;
-  for (let i = 0; i < left.length; i++) diff |= left[i] ^ right[i];
-  return diff === 0;
-}
-
-const ENGINES = ["elevenlabs", "deepgram"];
-const DEFAULT_ENGINE = "elevenlabs";
-
-const engineOf = (value) => (ENGINES.includes(value) ? value : DEFAULT_ENGINE);
-
 /** The id and engine of a live interview key, or null for a stranger. */
 async function caller(token, env) {
   const live = await liveKey(token, env);
@@ -125,18 +104,6 @@ async function ticketUrl(req, env, keyId, path) {
 
 /** Which engine each paid endpoint spends, so a key only reaches the one it is set to. */
 const ENDPOINT_ENGINE = { "/agent/token": "elevenlabs", "/deepgram-token": "deepgram" };
-
-/**
- * The shared password, kept for one job only: seeding the allowlist while it is empty.
- * Once anyone is on it, the password is dead — otherwise one static string that never
- * expires could rewrite the list and put its holder's own Slack account on it. It never
- * mints interview keys.
- */
-async function bootstrapAllowed(req, env) {
-  if (!env.ADMIN_TOKEN || !secretEquals(req.headers.get("x-admin-token") ?? "", env.ADMIN_TOKEN)) return false;
-  const { keys } = await env.KEYS.list({ prefix: "admin:" });
-  return keys.length === 0;
-}
 
 async function issueInterviewKey(req, env, json, who) {
   const body = await req.json().catch(() => ({}));
@@ -158,7 +125,7 @@ async function issueInterviewKey(req, env, json, who) {
   // Worker still honours it.
   const ttlSeconds = Math.max(MIN_TTL_SECONDS, Math.round(hours * 3600));
   const hint = keyHint(token);
-  const record = { label, engine, budgetUsd, hint, issuedAt, expiresAt: issuedAt + ttlSeconds * 1000 };
+  const record = { label, engine, budgetUsd, hint, issuedAt, expiresAt: issuedAt + ttlSeconds * 1000, issuedBy: who };
   const id = await sha256(token);
 
   await env.KEYS.put(keyName(id), JSON.stringify(record), { expirationTtl: ttlSeconds });
@@ -178,12 +145,17 @@ async function setKeyEngine(id, req, env, json) {
   }
   const name = await keyNameById(id, env);
   const raw = name && (await env.KEYS.get(name));
-  if (!raw) return json({ error: "no such key" }, 404);
+  if (!raw || (await isRevoked(id, env))) return json({ error: "no such key" }, 404);
   const stored = JSON.parse(raw);
   const leftSeconds = Math.round(((stored.expiresAt ?? 0) - Date.now()) / 1000);
   if (leftSeconds < MIN_TTL_SECONDS) return json({ error: "key is about to expire" }, 409);
   const record = { ...stored, engine: body.engine };
   await env.KEYS.put(name, JSON.stringify(record), { expirationTtl: leftSeconds });
+  // A revoke that landed between the read and the write would otherwise be undone by it.
+  if (await isRevoked(id, env)) {
+    await env.KEYS.delete(name);
+    return json({ error: "no such key" }, 404);
+  }
   return json({ id, engine: record.engine });
 }
 
@@ -192,7 +164,7 @@ async function revokeKey(id, env, json) {
   // revocation that quietly did nothing would leave a working credential behind.
   const name = await keyNameById(id, env);
   if (!name) return json({ error: "no such key" }, 404);
-  await env.KEYS.delete(name);
+  await revokeStoredKey(id, name, env);
   return json({ revoked: id });
 }
 
@@ -208,6 +180,7 @@ async function listInterviewKeys(env, json) {
         id,
         hint: stored.hint ?? "…",
         label: stored.label ?? "",
+        issuedBy: stored.issuedBy ?? "",
         engine: engineOf(stored.engine),
         issuedAt: stored.issuedAt ?? 0,
         expiresAt: stored.expiresAt ?? 0,
@@ -250,11 +223,10 @@ export default {
     if (!cors && !serverCall) return refuse("origin_not_allowed", 403, "origin not allowed");
     if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: cors ?? {} });
 
-    // Interview key management. Guarded by ADMIN_TOKEN, and answers 404 without a KV
-    // namespace so a deployment that never bound one does not advertise the feature.
-    // Sign-in by Slack code. Both are open: an address is not a secret, and the
-    // answer to a code request is the same for every address — anything else would
-    // let a stranger enumerate who has access.
+    // Interview key management answers 404 without a KV namespace, so a deployment that
+    // never bound one does not advertise the feature. Sign-in by Slack code. Both are open:
+    // an address is not a secret, and the answer to a code request is the same for every
+    // address — anything else would let a stranger enumerate who has access.
     if (path === "/admin/signin" && req.method === "POST") {
       if (!env.KEYS) return json({ error: "not found" }, 404);
       return reported(await requestCode(req, env, json, ctx), "signin", req, path);
@@ -270,12 +242,9 @@ export default {
 
     if (path.startsWith("/admin/")) {
       if (!env.KEYS) return json({ error: "not found" }, 404);
-      const signedIn = await sessionEmail(req, env);
-      // Minting keys spends our ElevenLabs quota, so it takes a named person who passed
-      // a code. An empty allowlist also answers to the bootstrap password, to seed it.
-      const who = signedIn ?? (path.startsWith("/admin/people") && (await bootstrapAllowed(req, env))
-        ? "bootstrap"
-        : null);
+      // Every admin call takes a named person who passed a code. There is no shared password:
+      // an empty list is seeded by hand in KV (worker/README.md).
+      const who = await sessionEmail(req, env);
       if (!who) return refuse("admin_unauthorized", 401, "nope");
 
       if (path === "/admin/people") {
@@ -283,7 +252,8 @@ export default {
         if (req.method === "POST") return addPerson(req, env, json);
       }
       if (req.method === "DELETE" && path.startsWith("/admin/people/")) {
-        return removePerson(decodeURIComponent(path.slice("/admin/people/".length)), who, env, json);
+        const revokeKeys = new URL(req.url).searchParams.get("keys") === "revoke";
+        return removePerson(decodeURIComponent(path.slice("/admin/people/".length)), who, env, json, { revokeKeys });
       }
 
       if (path.startsWith("/admin/keys")) {

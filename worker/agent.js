@@ -12,6 +12,11 @@ import {
   voiceLeftForNewConversation, voiceSession, watchVoiceBudget,
 } from "./voice.js";
 
+export const ENGINES = ["elevenlabs", "deepgram"];
+const DEFAULT_ENGINE = "elevenlabs";
+
+export const engineOf = (value) => (ENGINES.includes(value) ? value : DEFAULT_ENGINE);
+
 export const AGENT_SOCKET_PATH = "/agent/ws";
 export const DEEPGRAM_SOCKET_PATH = "/deepgram/ws";
 /** Long enough for the page to open the socket right after asking, too short to pass around. */
@@ -30,6 +35,7 @@ export const DEEPGRAM_MODELS = {
   think: { type: "open_ai", model: "gpt-4o-mini" },
   speak: "aura-2-thalia-en",
 };
+export const ENGINE_MISMATCH_REASON = "This key is set to another voice engine now. Reload the page.";
 /** Messages that switch models mid-conversation; the relay ends the call instead. */
 const MODEL_CHANGES = ["UpdateSpeak", "UpdateThink"];
 
@@ -176,6 +182,12 @@ async function relay(req, env, ctx, { json, refuse, log }, spec) {
     return upgradeResponse(client, req, spec.subprotocol);
   };
 
+  // The ticket may predate an engine switch in the admin page; the key's setting wins.
+  if (engineOf(key.record.engine) !== spec.engine) {
+    log("engine_mismatch");
+    return closedAtOnce(1008, ENGINE_MISMATCH_REASON);
+  }
+
   // A ticket lives a minute, so the budget is checked again here, not only when it is issued.
   if (spec.engine === CAPPED_ENGINE) {
     const leftUsd = await voiceLeftForNewConversation(env, keyId, spec.engine);
@@ -195,6 +207,7 @@ async function relay(req, env, ctx, { json, refuse, log }, spec) {
     return closedAtOnce(1011, VOICE_METER_WRITE_REASON);
   }
   if (opened.refused === "ticket_used") return refuse("ticket_used", 401, "ticket used");
+  if (opened.refused === "ticket_expired") return refuse("ticket_expired", 401, "ticket expired");
   if (opened.refused === "budget") {
     log("voice_budget_exhausted");
     return closedAtOnce(1008, VOICE_BUDGET_REASON);
@@ -284,7 +297,37 @@ export function handleAgentSocket(req, env, ctx, tools) {
       if (!usage.named) usage.name(conversationIdOf(data));
       return data;
     },
+    fromPage: elevenLabsFromPage,
   });
+}
+
+/** What the SDK sends besides the opening message and audio; anything else is dropped. */
+const ELEVENLABS_PAGE_MESSAGES = [
+  "pong", "user_activity", "user_message", "contextual_update", "client_tool_result", "feedback",
+];
+
+/**
+ * The page's frames to ElevenLabs. The opening message keeps only the prompt override the page
+ * sends: an llm, voice or tts override, if the agent allowed one, would change the price per minute.
+ */
+export function elevenLabsFromPage(data) {
+  if (typeof data !== "string") return null;
+  let message;
+  try {
+    message = JSON.parse(data);
+  } catch {
+    return null;
+  }
+  if (typeof message?.user_audio_chunk === "string") {
+    return Object.keys(message).length === 1 ? data : JSON.stringify({ user_audio_chunk: message.user_audio_chunk });
+  }
+  if (message?.type === "conversation_initiation_client_data") {
+    const prompt = message.conversation_config_override?.agent?.prompt?.prompt;
+    const opening = { type: message.type };
+    if (typeof prompt === "string") opening.conversation_config_override = { agent: { prompt: { prompt } } };
+    return JSON.stringify(opening);
+  }
+  return ELEVENLABS_PAGE_MESSAGES.includes(message?.type) ? data : null;
 }
 
 /** The page's Settings with our models in place of whatever it asked for; the rest is kept. */
@@ -292,14 +335,22 @@ export function pinModels(settings) {
   const agent = settings.agent ?? {};
   const think = (Array.isArray(agent.think) ? agent.think[0] : agent.think) ?? {};
   // `endpoint` would point Deepgram at an LLM or TTS of the page's choosing.
-  const { provider: _provider, endpoint: _endpoint, ...thinkRest } = think;
+  const { provider: _provider, endpoint: _endpoint, functions, ...thinkRest } = think;
+  // A function's own `endpoint` has Deepgram call any URL with our account; without it the page answers.
+  const clientFunctions = Array.isArray(functions)
+    ? {
+        functions: functions
+          .filter((f) => f && typeof f === "object")
+          .map(({ name, description, parameters }) => ({ name, description, parameters })),
+      }
+    : {};
   const listen = agent.listen?.provider ?? {};
   return {
     ...settings,
     agent: {
       ...agent,
       listen: { provider: { type: "deepgram", model: DEEPGRAM_MODELS.listen, language: listen.language } },
-      think: { ...thinkRest, provider: { ...DEEPGRAM_MODELS.think } },
+      think: { ...thinkRest, ...clientFunctions, provider: { ...DEEPGRAM_MODELS.think } },
       speak: { provider: { type: "deepgram", model: DEEPGRAM_MODELS.speak } },
     },
   };
