@@ -1,7 +1,6 @@
 import type { EventBus } from "../lib/events";
 import type { StageName } from "../lib/types";
-import { expressionOf, type Expression } from "./expression";
-import { Listener, activity } from "./listener";
+import { activity } from "./listener";
 
 export type CharacterState = "listening" | "attentive" | "thinking" | "speaking";
 
@@ -12,9 +11,7 @@ const MAX_THINK_MS = 12_000;
 const MAX_ATTENTIVE_MS = 12_000;
 
 export interface CharacterMotion {
-  expression?: Expression;
   input?: number;
-  nodAt?: number;
   handoff?: "cut" | "ease";
 }
 
@@ -23,13 +20,10 @@ export function observeCharacter(
   onChange: (state: CharacterState) => void,
   motion: CharacterMotion = {},
 ) {
-  const listener = new Listener(() => { motion.nodAt = performance.now(); });
-  let reply = "";
   let state: CharacterState = "listening";
   let timer: ReturnType<typeof setTimeout> | undefined;
   let resetTimer: ReturnType<typeof setTimeout> | undefined;
   let lastRenewal = -Infinity;
-  let sampled = false;
   let thinkAt: number | null = null;
   // ElevenLabs can report both signals for one phrase. Deepgram only opens STT.
   const speech = new Set<StageName>();
@@ -38,7 +32,7 @@ export function observeCharacter(
     clearTimeout(timer);
     thinkAt = null;
     if (state === next) return;
-    // Rescheduling a reaction must not extend the current pose.
+    // Rescheduling a reaction must not extend the current state.
     clearTimeout(resetTimer);
     if (next === "thinking") resetTimer = setTimeout(reset, MAX_THINK_MS);
     if (next === "attentive") resetTimer = setTimeout(reset, MAX_ATTENTIVE_MS);
@@ -46,19 +40,8 @@ export function observeCharacter(
     onChange(next);
   }
 
-  function clearReply() {
-    reply = "";
-    motion.expression = undefined;
-  }
-
-  function cancelGesture() {
-    listener.reset();
-    motion.input = 0;
-    motion.nodAt = undefined;
-  }
-
   function reset(next: CharacterState = "listening") {
-    cancelGesture();
+    motion.input = 0;
     speech.clear();
     show(next);
   }
@@ -76,31 +59,19 @@ export function observeCharacter(
   }
 
   const unsubscribe = bus.on((event) => {
-    if (event.type === "agent-reply" || event.type === "llm-token") {
-      if (document.hidden) return;
-      // Text may lead playback or arrive mid-sentence. Keep just this turn.
-      reply = (event.type === "agent-reply" ? event.text : reply + event.token).slice(-1024);
-      if (state === "speaking") motion.expression = expressionOf(reply);
-      return;
-    }
     if (event.type === "audio-level") {
       if (speech.size && !document.hidden) {
-        sampled = true;
         motion.input = activity(event);
-        if (motion.input >= 0.5) {
-          listener.voice();
-          // Renew attention during long answers only on fresh voice evidence.
-          if (state === "attentive" && event.at - lastRenewal >= 1000) {
-            lastRenewal = event.at;
-            clearTimeout(resetTimer);
-            resetTimer = setTimeout(reset, MAX_ATTENTIVE_MS);
-          }
-        } else listener.quiet();
+        // Renew attention during long answers only on fresh voice evidence.
+        if (motion.input >= 0.5 && state === "attentive" && event.at - lastRenewal >= 1000) {
+          lastRenewal = event.at;
+          clearTimeout(resetTimer);
+          resetTimer = setTimeout(reset, MAX_ATTENTIVE_MS);
+        }
       }
       return;
     }
     if (event.type === "turn-end") {
-      clearReply();
       motion.handoff = event.interrupted ? "cut" : "ease";
       if (event.interrupted && !document.hidden) {
         reset("attentive");
@@ -113,18 +84,15 @@ export function observeCharacter(
     if (event.type === "turn-start" || event.type === "stage-error") {
       // No cut on stage-error: some are non-fatal and the reply keeps playing.
       // A fatal one stops the session, and the source then returns null anyway.
-      clearReply();
       reset();
       return;
     }
     if (event.type === "stage-start" && event.stage === "playback") {
       motion.handoff = undefined;
-      motion.expression = expressionOf(reply);
       reset("speaking");
       return;
     }
     if (event.type === "stage-end" && event.stage === "playback") {
-      clearReply();
       reset();
       return;
     }
@@ -132,10 +100,9 @@ export function observeCharacter(
     if (state === "speaking" || document.hidden) return;
 
     // A second transcript can arrive while the original LLM lane is still open.
-    // Keep the current pose through a fast reply, including synthesis latency.
+    // Keep the current state through a fast reply, including synthesis latency.
     if (event.type === "stt-result" || (event.type === "stage-start" && event.stage === "llm")) {
-      clearReply();
-      cancelGesture();
+      motion.input = 0;
       speech.clear();
       waitForReply();
       return;
@@ -144,16 +111,10 @@ export function observeCharacter(
     if (event.type !== "stage-start" && event.type !== "stage-end") return;
     if (event.stage !== "vad" && event.stage !== "stt") return;
     if (event.type === "stage-start") {
-      if (!speech.size) {
-        sampled = false;
-        listener.voice();
-      }
       speech.add(event.stage);
       if (speech.size === 1) schedule("attentive", CONFIRM_MS);
     } else if (speech.delete(event.stage) && speech.size === 0) {
       motion.input = 0;
-      if (!sampled) listener.endLane();
-      listener.quiet();
       clearTimeout(timer);
       if (thinkAt !== null) waitForReply();
       else if (state === "attentive") schedule("listening", HOLD_MS);
@@ -162,16 +123,14 @@ export function observeCharacter(
 
   function onVisibilityChange() {
     if (!document.hidden) return;
-    clearReply();
     if (state !== "speaking") reset();
   }
 
   document.addEventListener("visibilitychange", onVisibilityChange);
   return () => {
     unsubscribe();
-    clearReply();
     motion.handoff = undefined;
-    cancelGesture();
+    motion.input = 0;
     clearTimeout(timer);
     clearTimeout(resetTimer);
     document.removeEventListener("visibilitychange", onVisibilityChange);

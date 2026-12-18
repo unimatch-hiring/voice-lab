@@ -139,32 +139,36 @@ test("exactly one frame is ever drawn", () => {
   }
 });
 
-test("head and brow movement share the single mouth sample per frame", () => {
+test("each frame uses a single sample and a complete portrait", () => {
   const frames = frameRunner();
   let reads = 0;
   try {
     const { container } = render(<Mouth source={() => { reads++; return LOUD; }} />);
     frames.tick(14);
     expect(reads).toBe(14);
-    const head = container.querySelector<HTMLElement>(".character-head")!;
-    expect(head.style.transform).toContain("rotate");
-    expect(head.style.getPropertyValue("--brow-lift")).toMatch(/^-/);
+    expect(container.querySelectorAll(".mouth-stack > img").length).toBeGreaterThan(1);
+    expect(container.querySelector(".mouth-stack div")).toBeNull();
   } finally {
     frames.restore();
   }
 });
 
-test("a barge-in cancels the gesture and closes even a stale loud frame immediately", () => {
+test("a barge-in closes through intermediate frames despite stale loud audio", () => {
   const frames = frameRunner();
   const motion: import("./characterModel").CharacterMotion = {};
   try {
     const { container } = render(<Mouth motion={motion} source={() => LOUD} />);
     frames.tick(15);
     expect(litFrames(container)).not.toEqual(["rest"]);
+    const open = litFrames(container);
     motion.handoff = "cut";
-    frames.tick(1);
+    frames.tick(2);
+    expect(litFrames(container)).not.toEqual(open);
+    expect(litFrames(container)).not.toEqual(["rest"]);
+    frames.tick(3);
     expect(litFrames(container)).toEqual(["rest"]);
-    expect(container.querySelector<HTMLElement>(".character-head")!.style.transform).toBe("");
+    frames.tick(20);
+    expect(litFrames(container)).toEqual(["rest"]);
   } finally {
     frames.restore();
   }

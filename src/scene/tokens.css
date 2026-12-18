@@ -394,137 +394,23 @@ body {
   max-width: 384px;
 }
 
-.character-head,
-.character-armor,
-.character-eyes,
-.character-pose,
-.character-body {
-  position: absolute;
-  inset: 0;
-}
-
-/* Blend only at the neck. Keep the resting muzzle out of the underlay. */
-.character-armor, .character-brows, .character-ears::before, .character-ears::after {
-  background: var(--rest) center / cover;
-}
-
-.character-armor {
-  clip-path: inset(54% 0 0);
-}
-
-.character-head {
-  transform-origin: 50% 54%;
-  mask-image: linear-gradient(black 56%, transparent 59%);
-}
-
-/* A soft mask keeps the brow fur above the moving eyelids. */
-.character-brows {
-  position: absolute;
-  inset: 0;
-  mask-image:
-    radial-gradient(ellipse 8% 4% at 39% 30%, black 50%, transparent),
-    radial-gradient(ellipse 8% 4% at 61% 30%, black 50%, transparent);
-  transform: translateY(var(--brow-lift, 0%));
-}
-
+/* The inlays stay registered to the full sprite. Vary their opacity by
+   at most 20% around a faint 10% overlay. */
 .character-lights {
   position: absolute;
   inset: 0;
+  width: 100%;
+  height: 100%;
   pointer-events: none;
-  --collar-light: 0.12;
-  --chest-light: 0.08;
 }
-
-.character-lights .collar { opacity: var(--collar-light); }
-.character-lights .chest { opacity: var(--chest-light); }
-[data-state="connecting"] .character-lights { --collar-light: 0.22; }
-[data-state="listening"] .character-lights { --collar-light: 0.34; }
-[data-state="attentive"] .character-lights { --collar-light: 0.48; }
-[data-state="thinking"] .character-lights { --collar-light: 0.56; }
-[data-state="speaking"] .character-lights { --chest-light: 0.48; }
-:is([data-state="ended"], [data-state="error"]) .character-lights {
-  --chest-light: 0;
-  --collar-light: 0;
+.character-lights g { opacity: 0.10; }
+[data-state="attentive"] .character-lights .collar,
+[data-state="speaking"] .character-lights .chest { opacity: 0.12; }
+:is([data-state="ready"], [data-state="ended"], [data-state="error"]) .character-lights g {
+  opacity: 0.08;
 }
-
-@keyframes thinking-light {
-  0% { opacity: 0.35; }
-  45% { opacity: 1; }
-  100% { opacity: var(--collar-light); }
-}
-
 @media (prefers-reduced-motion: no-preference) {
-  /* Move the original ear and some surrounding background together. The
-     feathered base stays attached to the skull while the tip pivots. */
-  .character-ears::before, .character-ears::after {
-    content: "";
-    position: absolute;
-    inset: 0;
-    transition: transform 280ms ease-out;
-    mask-image: radial-gradient(ellipse 14% 16% at var(--ear-x) 18%, black 65%, transparent);
-    transform-origin: var(--ear-x) 28%;
-  }
-  .character-ears::before { --ear-x: 30%; }
-  .character-ears::after { --ear-x: 70%; }
-  [data-expression="greeting"] .character-ears::before { transform: translateY(-1%) rotate(3deg); }
-  [data-expression="greeting"] .character-ears::after { transform: translateY(-1%) rotate(-3deg); }
-  [data-expression="greeting"] .character-brows { translate: 0 -0.45%; }
-  [data-expression="repeat"] .character-ears::after { transform: rotate(7deg); }
-  .character-head { transition: rotate 320ms ease, scale 320ms ease; }
-  [data-expression="curious"] { rotate: 1.8deg; scale: 1.04; }
-  [data-expression="goodbye"] { animation: farewell 620ms ease-in-out; }
-  .character-brows { transition: translate 200ms ease; }
-
-  .character-pose {
-    transition: transform 420ms ease-in-out;
-  }
-
-  [data-state="attentive"] .character-pose {
-    transform: translateY(-2.5%) scale(1.05);
-    transition-duration: 220ms;
-  }
-
-  [data-state="thinking"] .character-pose {
-    transform: rotate(-2.5deg) scale(1.05);
-  }
-
-  [data-state="speaking"] .character-pose {
-    transition-duration: 180ms;
-  }
-
-  .character-lights g { transition: opacity 170ms ease-out; }
-  [data-state="attentive"] .character-lights {
-    --collar-light: calc(0.38 + var(--voice, 0) * 0.58);
-  }
-  [data-state="speaking"] .character-lights {
-    --chest-light: calc(0.22 + var(--reply, 0) * 0.78);
-  }
-  [data-state="thinking"] .character-lights .collar {
-    animation: thinking-light 1.6s ease-in-out;
-  }
-
-  /* Pausing preserves the exact inhale position when a conversation changes pace. */
-  .mouth-frame[data-state] .character-body {
-    /* Keep the frame covered even when breathing pauses during a pose change. */
-    scale: 1.02;
-    animation: breathe 5s ease-in-out infinite paused;
-  }
-
-  .mouth-frame:is([data-state="ready"], [data-state="listening"]) .character-body {
-    animation-play-state: running;
-  }
-}
-
-/* Amplitudes are sized for a ~260 px frame: at 0.5% the motion was about 1 px and read as a still. */
-/* A small amount of zoom keeps the edges inside the frame as the portrait rises. */
-@keyframes farewell {
-  40% { translate: 0 1.6%; }
-}
-
-@keyframes breathe {
-  0%, 100% { transform: none; }
-  45% { transform: translateY(-1.2%) scale(1.025); }
-  60% { transform: translateY(-1.1%) scale(1.023); }
+  .character-lights g { transition: opacity 360ms ease; }
 }
 
 /* ── settings drawer ───────────────────────────────────────────────────── */

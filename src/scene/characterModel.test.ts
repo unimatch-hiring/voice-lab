@@ -148,7 +148,7 @@ test("Deepgram barge-in starts listening to STT after playback ends", () => {
   expect(changes).toEqual(["speaking", "listening", "attentive"]);
 });
 
-test("an error clears the current pose and pending reaction", () => {
+test("an error clears the current state and pending reaction", () => {
   start("vad");
   vi.advanceTimersByTime(100);
   start("llm");
@@ -182,49 +182,15 @@ function answer(ms: number, kind: "rms" | "vad" | "volume", rms: number) {
   }
 }
 
-test.each([["rms", 0.04], ["volume", 0.15], ["vad", 0.8]] as const)(
-  "%s pauses trigger rare nods only during sustained confirmed answers", (kind, level) => {
-    stop();
-    const motion: { nodAt?: number } = {};
-    stop = observeCharacter(bus, () => {}, motion);
-    start("stt");
-    answer(2500, kind, level);
-    answer(200, kind, 0);
-    expect(motion.nodAt).toBeUndefined();
-    answer(800, kind, level);
-    answer(100, kind, 0);
-    expect(motion.nodAt).toBeUndefined();
-    answer(200, kind, 0);
-    const first = motion.nodAt;
-    expect(first).toBeDefined();
-    answer(3300, kind, level);
-    answer(200, kind, 0);
-    expect(motion.nodAt).toBe(first);
-    answer(8000, kind, level);
-    answer(200, kind, 0);
-    expect(motion.nodAt).toBeGreaterThan(first!);
-    start("playback");
-    expect(motion.nodAt).toBeUndefined();
-  },
-);
-
-test("a pending listener gesture is cancelled by a reply or renewed speech", () => {
-  stop();
-  const motion: { nodAt?: number } = {};
-  stop = observeCharacter(bus, () => {}, motion);
-  start("vad");
-  answer(3200, "volume", 0.25);
-  end("vad");
-  vi.advanceTimersByTime(100);
-  start("vad");
-  answer(200, "volume", 0.25);
-  end("vad");
-  start("llm");
-  vi.advanceTimersByTime(500);
-  expect(motion.nodAt).toBeUndefined();
+test("fresh speech renews attention, but silence still expires", () => {
+  start("stt");
+  answer(13_000, "rms", 0.04);
+  expect(changes).toEqual(["attentive"]);
+  answer(12_000, "rms", 0);
+  expect(changes).toEqual(["attentive", "listening"]);
 });
 
-test("only a confirmed interruption cuts a gesture and holds attention across turn-start", () => {
+test("only a confirmed interruption cuts playback and holds attention across turn-start", () => {
   stop();
   const motion: import("./characterModel").CharacterMotion = {};
   stop = observeCharacter(bus, s => changes.push(s), motion);
@@ -264,41 +230,6 @@ test("lighting normalizes each input source only inside candidate speech", () =>
   start("playback");
   answer(50, "vad", 1);
   expect(motion.input).toBe(0);
-});
-
-test.each([
-  ["Hello there!", "greeting"],
-  ["Можете повторить, пожалуйста?", "repeat"],
-  ["What changed?", "curious"],
-  ["A short sentence. ".repeat(8), "explaining"],
-  ["До встречи!", "goodbye"],
-  ["Пока что всё работает.", "neutral"],
-])("expressions follow the agent's reply only during playback (%s)", (text, expected) => {
-  stop();
-  const motion: import("./characterModel").CharacterMotion = {};
-  stop = observeCharacter(bus, () => {}, motion);
-  bus.emit({ type: "stt-result", result: { text: "Hello!", words: [] } });
-  bus.emit({ type: "agent-reply", text, at: 0 });
-  expect(motion.expression).toBeUndefined();
-  start("playback");
-  expect(motion.expression).toBe(expected);
-  end("playback");
-  expect(motion.expression).toBeUndefined();
-  start("playback");
-  expect(motion.expression).toBe("neutral");
-});
-
-test("streamed intent can change during the reply and is cleared on error", () => {
-  stop();
-  const motion: import("./characterModel").CharacterMotion = {};
-  stop = observeCharacter(bus, () => {}, motion);
-  start("playback");
-  for (const token of ["Could you ", "repeat", " that?"]) {
-    bus.emit({ type: "llm-token", token, at: 0 });
-  }
-  expect(motion.expression).toBe("repeat");
-  bus.emit({ type: "stage-error", stage: "playback", at: 1, message: "test" });
-  expect(motion.expression).toBeUndefined();
 });
 
 test("a non-fatal error during a reply does not silence the mouth", () => {
