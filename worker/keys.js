@@ -5,12 +5,6 @@ import { sha256 } from "./signin.js";
  * to talk to the agent. The hash is also the key's public id in the admin API.
  */
 const KEY_PREFIX = "key2:";
-/**
- * Keys issued before the switch sit under the key itself. They live at most a day, so they
- * are read where they are and left to expire rather than rewritten: a copy made while an
- * admin revokes the original would bring the revoked key back.
- */
-export const LEGACY_KEY_PREFIX = "key:";
 
 export const keyName = (id) => `${KEY_PREFIX}${id}`;
 
@@ -34,27 +28,20 @@ export function keyHint(token) {
 export async function liveKey(token, env) {
   if (!token || !env.KEYS) return null;
   const id = await sha256(token);
-  const raw = (await env.KEYS.get(keyName(id))) ?? (await env.KEYS.get(`${LEGACY_KEY_PREFIX}${token}`));
+  const raw = await env.KEYS.get(keyName(id));
   if (raw === null) return null;
   const record = JSON.parse(raw);
   if (!(record.expiresAt > Date.now())) return null;
   return { id, record };
 }
 
-/** Every stored key as { name, id, hint }, whichever format it was written in. */
+/**
+ * Every stored key as { name, id }. One KV list per call: the free plan allows 1000 lists
+ * a day, and the admin page asks for this every minute it is open.
+ */
 export async function storedKeys(env) {
-  const [current, legacy] = await Promise.all([
-    env.KEYS.list({ prefix: KEY_PREFIX }),
-    env.KEYS.list({ prefix: LEGACY_KEY_PREFIX }),
-  ]);
-  const fromCurrent = current.keys.map(({ name }) => ({ name, id: name.slice(KEY_PREFIX.length), hint: null }));
-  const fromLegacy = await Promise.all(
-    legacy.keys.map(async ({ name }) => {
-      const token = name.slice(LEGACY_KEY_PREFIX.length);
-      return { name, id: await sha256(token), hint: keyHint(token) };
-    }),
-  );
-  return [...fromCurrent, ...fromLegacy];
+  const { keys } = await env.KEYS.list({ prefix: KEY_PREFIX });
+  return keys.map(({ name }) => ({ name, id: name.slice(KEY_PREFIX.length) }));
 }
 
 /** liveKey for a caller who holds only the id, e.g. through a socket ticket. */
@@ -69,11 +56,5 @@ export async function liveKeyById(id, env) {
 
 /** The KV name of the key whose id this is, or null. */
 export async function keyNameById(id, env) {
-  if ((await env.KEYS.get(keyName(id))) !== null) return keyName(id);
-  // Legacy names are the key itself, so finding one by id takes a scan; keys are few.
-  const { keys } = await env.KEYS.list({ prefix: LEGACY_KEY_PREFIX });
-  for (const { name } of keys) {
-    if ((await sha256(name.slice(LEGACY_KEY_PREFIX.length))) === id) return name;
-  }
-  return null;
+  return (await env.KEYS.get(keyName(id))) !== null ? keyName(id) : null;
 }

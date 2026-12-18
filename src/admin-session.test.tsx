@@ -105,6 +105,97 @@ describe("the key list", () => {
     }
   });
 
+  describe("in a tab out of sight", () => {
+    let visibility: DocumentVisibilityState = "visible";
+    const setVisibility = (next: DocumentVisibilityState) => {
+      visibility = next;
+      document.dispatchEvent(new Event("visibilitychange"));
+    };
+    const listCalls = (spy: ReturnType<typeof worker>) => calls(spy).filter((c) => c === "GET /admin/keys");
+
+    beforeEach(() => {
+      visibility = "visible";
+      vi.spyOn(document, "visibilityState", "get").mockImplementation(() => visibility);
+      vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "Date"] });
+    });
+    afterEach(() => vi.useRealTimers());
+
+    it("asks the Worker nothing while the tab is hidden", async () => {
+      const spy = worker();
+      render(<Admin />);
+      await screen.findByText(LISTED.hint);
+
+      setVisibility("hidden");
+      const beforeHiding = listCalls(spy).length;
+      vi.advanceTimersByTime(10 * 60_000);
+      await new Promise((resolve) => setTimeout(resolve, 20));
+
+      expect(listCalls(spy).length - beforeHiding).toBe(0);
+    });
+
+    it("asks once for five quick returns in a row, not once per return", async () => {
+      const spy = worker();
+      render(<Admin />);
+      await screen.findByText(LISTED.hint);
+      setVisibility("hidden");
+      vi.advanceTimersByTime(5 * 60_000);
+      const beforeReturns = listCalls(spy).length;
+
+      for (let i = 0; i < 5; i++) {
+        setVisibility("visible");
+        // Lets each answer land, so an in-flight request is not what holds the next one back.
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        vi.advanceTimersByTime(2_000);
+        setVisibility("hidden");
+        vi.advanceTimersByTime(3_000);
+      }
+
+      expect(listCalls(spy).length - beforeReturns).toBe(1);
+    });
+
+    it("does not ask on a return within 30 s of the last answer", async () => {
+      const spy = worker();
+      render(<Admin />);
+      await screen.findByText(LISTED.hint);
+
+      setVisibility("hidden");
+      vi.advanceTimersByTime(20_000);
+      setVisibility("visible");
+      await new Promise((resolve) => setTimeout(resolve, 20));
+
+      expect(listCalls(spy)).toHaveLength(1);
+    });
+
+    it("fetches the list at once when the tab comes back, without waiting for the minute", async () => {
+      let label = LISTED.label;
+      const spy = worker(() => Response.json({ keys: [{ ...LISTED, label }] }));
+      render(<Admin />);
+      await screen.findByText(LISTED.label);
+      setVisibility("hidden");
+      vi.advanceTimersByTime(5 * 60_000);
+
+      label = "Petr Testov";
+      setVisibility("visible");
+
+      expect(await screen.findByText("Petr Testov")).toBeTruthy();
+      expect(listCalls(spy)).toHaveLength(2);
+    });
+
+    it("goes back to a fetch a minute once visible again", async () => {
+      const spy = worker();
+      render(<Admin />);
+      await screen.findByText(LISTED.hint);
+      setVisibility("hidden");
+      vi.advanceTimersByTime(5 * 60_000);
+      setVisibility("visible");
+      await waitFor(() => expect(listCalls(spy)).toHaveLength(2));
+
+      vi.advanceTimersByTime(60_000);
+
+      await waitFor(() => expect(listCalls(spy)).toHaveLength(3));
+    });
+  });
+
   describe("a background fetch that answers late", () => {
     const NEW = { ...LISTED, id: "b".repeat(64), hint: "vibe_newk…0001", label: "Second Testov" };
 

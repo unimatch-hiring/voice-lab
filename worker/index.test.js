@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { describe, expect, it, vi, beforeEach } from "vitest";
 import worker, { AddressGuard, LlmBudget } from "./index.js";
@@ -11,10 +12,12 @@ function fakeKv(initial = {}) {
   const store = new Map(Object.entries(initial));
   const ttls = new Map();
   const reads = [];
+  const lists = [];
   return {
     store,
     ttls,
     reads,
+    lists,
     get: async (k) => {
       reads.push(k);
       return store.get(k) ?? null;
@@ -24,9 +27,10 @@ function fakeKv(initial = {}) {
       if (opts?.expirationTtl) ttls.set(k, opts.expirationTtl);
     },
     delete: async (k) => void store.delete(k),
-    list: async ({ prefix }) => ({
-      keys: [...store.keys()].filter((k) => k.startsWith(prefix)).map((name) => ({ name })),
-    }),
+    list: async ({ prefix }) => {
+      lists.push(prefix);
+      return { keys: [...store.keys()].filter((k) => k.startsWith(prefix)).map((name) => ({ name })) };
+    },
   };
 }
 
@@ -34,10 +38,13 @@ const IN_AN_HOUR = Date.now() + 3600_000;
 /** A stored key record that is still within its lifetime. */
 const live = (record = {}) => JSON.stringify({ expiresAt: IN_AN_HOUR, ...record });
 
+/** The KV name an interview key is stored under: its hash, never the key itself. */
+const stored = (token) => `key2:${createHash("sha256").update(token).digest("hex")}`;
+
 /** Two live interview keys, one per engine. */
 const LIVE_KEYS = {
-  "key:vibe_el": live({ engine: "elevenlabs" }),
-  "key:vibe_dg": live({ engine: "deepgram" }),
+  [stored("vibe_el")]: live({ engine: "elevenlabs" }),
+  [stored("vibe_dg")]: live({ engine: "deepgram" }),
 };
 
 /**
@@ -188,7 +195,7 @@ describe("asking for the agent socket", () => {
 
   it("accepts an interview key that is still in KV", async () => {
     stubElevenLabs();
-    const e = env({ KEYS: fakeKv({ "key:vibe_abc": live({ label: "cand" }) }) });
+    const e = env({ KEYS: fakeKv({ [stored("vibe_abc")]: live({ label: "cand" }) }) });
     const r = await worker.fetch(req("/agent/token", { headers: { "x-vibe-token": "vibe_abc" } }), e);
     expect(r.status).toBe(200);
   });
@@ -372,7 +379,7 @@ describe("a pull request preview", () => {
       req("/admin/keys", { origin: PREVIEW, headers: await signIn(e.KEYS), body: { hours: 4 } }),
       e,
     );
-    expect([...e.KEYS.store.keys()].filter((k) => k.startsWith("key:"))).toEqual(Object.keys(LIVE_KEYS));
+    expect([...e.KEYS.store.keys()].filter((k) => k.startsWith("key2:"))).toEqual(Object.keys(LIVE_KEYS));
   });
 
   it("gets no CORS confirmation for an admin preflight", async () => {
@@ -435,7 +442,7 @@ describe("asking for the Deepgram socket", () => {
 
   it("accepts a live issued key", async () => {
     stubDeepgram();
-    const e = dg({ KEYS: fakeKv({ "key:vibe_abc": live({ engine: "deepgram" }) }) });
+    const e = dg({ KEYS: fakeKv({ [stored("vibe_abc")]: live({ engine: "deepgram" }) }) });
     const r = await worker.fetch(req("/deepgram-token", { headers: { "x-vibe-token": "vibe_abc" } }), e);
     expect(r.status).toBe(200);
   });
@@ -460,12 +467,12 @@ describe("choosing the engine", () => {
     worker.fetch(req("/engine", { headers: { "x-vibe-token": token } }), e);
 
   it("tells the page which engine its key is set to", async () => {
-    const e = env({ KEYS: fakeKv({ "key:vibe_dg": live({ engine: "deepgram" }) }) });
+    const e = env({ KEYS: fakeKv({ [stored("vibe_dg")]: live({ engine: "deepgram" }) }) });
     expect(await (await engineFor("vibe_dg", e)).json()).toEqual({ engine: "deepgram" });
   });
 
   it("defaults to ElevenLabs for keys issued before the switch", async () => {
-    const e = env({ KEYS: fakeKv({ "key:vibe_old": live({ label: "x" }) }) });
+    const e = env({ KEYS: fakeKv({ [stored("vibe_old")]: live({ label: "x" }) }) });
     expect((await (await engineFor("vibe_old", e)).json()).engine).toBe("elevenlabs");
   });
 
@@ -488,7 +495,7 @@ describe("choosing the engine", () => {
     const e = env();
     const headers = await signIn(e.KEYS);
     const expiresAt = Date.now() + 3600_000;
-    await e.KEYS.put("key:vibe_k", JSON.stringify({ label: "c", engine: "elevenlabs", issuedAt: 1, expiresAt }));
+    await e.KEYS.put(stored("vibe_k"), JSON.stringify({ label: "c", engine: "elevenlabs", issuedAt: 1, expiresAt }));
 
     const r = await worker.fetch(
       req(`/admin/keys/${await sha256("vibe_k")}`, { method: "PATCH", headers, body: { engine: "deepgram" } }),
@@ -497,15 +504,15 @@ describe("choosing the engine", () => {
 
     expect(r.status).toBe(200);
     expect((await (await engineFor("vibe_k", e)).json()).engine).toBe("deepgram");
-    const stored = JSON.parse(await e.KEYS.get("key:vibe_k"));
-    expect(stored.expiresAt).toBe(expiresAt);
-    expect(e.KEYS.ttls.get("key:vibe_k")).toBeLessThanOrEqual(3600);
+    const record = JSON.parse(await e.KEYS.get(stored("vibe_k")));
+    expect(record.expiresAt).toBe(expiresAt);
+    expect(e.KEYS.ttls.get(stored("vibe_k"))).toBeLessThanOrEqual(3600);
   });
 
   it("refuses an engine it does not know", async () => {
     const e = env();
     const headers = await signIn(e.KEYS);
-    await e.KEYS.put("key:vibe_k", JSON.stringify({ expiresAt: Date.now() + 3600_000 }));
+    await e.KEYS.put(stored("vibe_k"), JSON.stringify({ expiresAt: Date.now() + 3600_000 }));
     const r = await worker.fetch(
       req(`/admin/keys/${await sha256("vibe_k")}`, { method: "PATCH", headers, body: { engine: "openai" } }),
       e,
@@ -514,7 +521,7 @@ describe("choosing the engine", () => {
   });
 
   it("will not let a key holder switch its own engine: it takes an admin session", async () => {
-    const e = env({ KEYS: fakeKv({ "key:vibe_k": live({ expiresAt: Date.now() + 3600_000 }) }) });
+    const e = env({ KEYS: fakeKv({ [stored("vibe_k")]: live({ expiresAt: Date.now() + 3600_000 }) }) });
     const r = await worker.fetch(
       req("/admin/keys/vibe_k", {
         method: "PATCH",
@@ -579,7 +586,7 @@ describe("issuing interview keys", () => {
   });
 
   it("refuses a candidate key trying to mint itself more keys", async () => {
-    const e = env({ KEYS: fakeKv({ "key:vibe_abc": live() }) });
+    const e = env({ KEYS: fakeKv({ [stored("vibe_abc")]: live() }) });
     const r = await worker.fetch(
       req("/admin/keys", { headers: { "x-vibe-token": "vibe_abc", "x-admin-token": "vibe_abc" } }),
       e,
@@ -608,8 +615,8 @@ describe("listing and revoking", () => {
   it("lists issued keys newest first", async () => {
     const e = env({
       KEYS: fakeKv({
-        "key:vibe_old": live({ label: "old", issuedAt: 1 }),
-        "key:vibe_new": live({ label: "new", issuedAt: 2 }),
+        [stored("vibe_old")]: live({ label: "old", issuedAt: 1 }),
+        [stored("vibe_new")]: live({ label: "new", issuedAt: 2 }),
       }),
     });
     const r = await worker.fetch(
@@ -621,26 +628,26 @@ describe("listing and revoking", () => {
 
   it("always reports an expiry, so the page cannot render NaN", async () => {
     // A record written by an older version, or by hand, has no expiresAt.
-    const e = env({ KEYS: fakeKv({ "key:vibe_partial": JSON.stringify({ label: "old" }) }) });
+    const e = env({ KEYS: fakeKv({ [stored("vibe_partial")]: JSON.stringify({ label: "old" }) }) });
     const r = await worker.fetch(
       req("/admin/keys", { method: "GET", headers: await signIn(e.KEYS) }),
       e,
     );
 
-    const [key] = (await r.json()).keys.filter((k) => k.hint.startsWith("vibe_"));
+    const [key] = (await r.json()).keys.filter((k) => k.label === "old");
     expect(Number.isFinite(key.expiresAt)).toBe(true);
     expect(Number.isFinite(key.issuedAt)).toBe(true);
   });
 
   it("revokes the key its id names", async () => {
-    const e = env({ KEYS: fakeKv({ "key:vibe_abc": live(), "key:vibe_other": live() }) });
+    const e = env({ KEYS: fakeKv({ [stored("vibe_abc")]: live(), [stored("vibe_other")]: live() }) });
     const r = await worker.fetch(
       req(`/admin/keys/${await sha256("vibe_abc")}`, { method: "DELETE", headers: await signIn(e.KEYS) }),
       e,
     );
 
     expect(r.status).toBe(200);
-    expect([...e.KEYS.store.keys()].filter((k) => k.startsWith("key:"))).toEqual(["key:vibe_other"]);
+    expect([...e.KEYS.store.keys()].filter((k) => k.startsWith("key2:"))).toEqual([stored("vibe_other")]);
   });
 
   it("says so when there was nothing to revoke, instead of reporting success", async () => {
@@ -654,7 +661,7 @@ describe("listing and revoking", () => {
   });
 
   it("revoking removes the key, and the holder immediately loses access", async () => {
-    const e = env({ KEYS: fakeKv({ "key:vibe_abc": live() }) });
+    const e = env({ KEYS: fakeKv({ [stored("vibe_abc")]: live() }) });
     await worker.fetch(
       req(`/admin/keys/${await sha256("vibe_abc")}`, { method: "DELETE", headers: await signIn(e.KEYS) }),
       e,
@@ -689,7 +696,7 @@ describe("voice spending in the admin list", () => {
     return (await r.json()).keys[0];
   }
 
-  const keyEnv = () => env({ KEYS: fakeKv({ "key:vibe_voice": live({ engine: "elevenlabs" }) }), LLM_BUDGET: fakeBudgets() });
+  const keyEnv = () => env({ KEYS: fakeKv({ [stored("vibe_voice")]: live({ engine: "elevenlabs" }) }), LLM_BUDGET: fakeBudgets() });
 
   it("takes ElevenLabs' dollar cost and length once the conversation is over", async () => {
     const e = keyEnv();
@@ -766,7 +773,7 @@ describe("voice spending in the admin list", () => {
 
   it("says the voice usage is unavailable instead of leaving it blank", async () => {
     const e = env({
-      KEYS: fakeKv({ "key:vibe_voice": live({ engine: "elevenlabs" }) }),
+      KEYS: fakeKv({ [stored("vibe_voice")]: live({ engine: "elevenlabs" }) }),
       LLM_BUDGET: { idFromName: (n) => n, get: () => ({ fetch: async () => { throw new Error("down"); } }) },
     });
     const error = vi.spyOn(console, "error").mockImplementation(() => {});
@@ -1039,7 +1046,7 @@ describe("limits on spending minutes", () => {
     stubElevenLabs();
     const e = env({
       TOKEN_KEY_LIMIT: fakeLimiter(1),
-      KEYS: fakeKv({ ...LIVE_KEYS, "key:vibe_two": live({ engine: "elevenlabs" }) }),
+      KEYS: fakeKv({ ...LIVE_KEYS, [stored("vibe_two")]: live({ engine: "elevenlabs" }) }),
     });
     const mint = (token) => worker.fetch(req("/agent/token", { headers: { "x-vibe-token": token } }), e);
     expect((await mint("vibe_el")).status).toBe(200);
@@ -1580,33 +1587,44 @@ describe("how interview keys are stored", () => {
     }
   });
 
-  it("refuses a key issued before the switch once its stored expiry has passed", async () => {
-    const e = env({ KEYS: fakeKv({ "key:vibe_late": live({ expiresAt: Date.now() - 1000 }) }) });
+  it("refuses a stored key once its stored expiry has passed", async () => {
+    const e = env({ KEYS: fakeKv({ [stored("vibe_late")]: live({ expiresAt: Date.now() - 1000 }) }) });
     expect((await engineFor("vibe_late", e)).status).toBe(401);
   });
 
   it("refuses a record that carries no expiry at all", async () => {
-    const e = env({ KEYS: fakeKv({ "key:vibe_forever": JSON.stringify({ engine: "elevenlabs" }) }) });
+    const e = env({ KEYS: fakeKv({ [stored("vibe_forever")]: JSON.stringify({ engine: "elevenlabs" }) }) });
     expect((await engineFor("vibe_forever", e)).status).toBe(401);
   });
 
-  it("keeps honouring keys issued before the switch, so no live interview breaks", async () => {
-    const e = env({ KEYS: fakeKv({ "key:vibe_issued_earlier": live({ engine: "deepgram" }) }) });
-    expect(await (await engineFor("vibe_issued_earlier", e)).json()).toEqual({ engine: "deepgram" });
+  it("no longer honours a key stored under its own name, the format before hashing", async () => {
+    const e = env({ KEYS: fakeKv({ "key:vibe_unhashed": live({ engine: "deepgram" }) }) });
+    expect((await engineFor("vibe_unhashed", e)).status).toBe(401);
   });
 
-  it("lists old and new keys together, each under the id the admin API names it by", async () => {
-    const e = env({ KEYS: fakeKv({ "key:vibe_issued_earlier": live({ label: "old", issuedAt: 1 }) }) });
+  it("lists the keys with exactly one KV list, the free plan's scarcest operation", async () => {
+    const e = env({ KEYS: fakeKv() });
     const fresh = await mint(e, { label: "new" });
+    const headers = await signIn(e.KEYS);
+    e.KEYS.lists.length = 0;
 
-    const r = await worker.fetch(req("/admin/keys", { method: "GET", headers: await signIn(e.KEYS) }), e);
-    const { keys } = await r.json();
+    const r = await worker.fetch(req("/admin/keys", { method: "GET", headers }), e);
 
-    expect(keys.map((k) => [k.label, k.id])).toEqual([
-      ["new", fresh.id],
-      ["old", await sha256("vibe_issued_earlier")],
-    ]);
-    expect(keys[0].hint).toBe(fresh.hint);
+    expect((await r.json()).keys.map((k) => [k.label, k.id, k.hint])).toEqual([["new", fresh.id, fresh.hint]]);
+    expect(e.KEYS.lists).toEqual(["key2:"]);
+  });
+
+  it("finds a key by its id without listing the namespace", async () => {
+    const e = env({ KEYS: fakeKv() });
+    const { id } = await mint(e);
+    const headers = await signIn(e.KEYS);
+    e.KEYS.lists.length = 0;
+
+    await worker.fetch(req(`/admin/keys/${id}`, { method: "PATCH", headers, body: { engine: "deepgram" } }), e);
+    await worker.fetch(req(`/admin/keys/${id}`, { method: "DELETE", headers }), e);
+    await worker.fetch(req("/admin/keys/0000", { method: "DELETE", headers }), e);
+
+    expect(e.KEYS.lists).toEqual([]);
   });
 
   it("revokes a new key by its id", async () => {

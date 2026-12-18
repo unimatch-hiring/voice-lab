@@ -198,7 +198,7 @@ async function revokeKey(id, env, json) {
 
 async function listInterviewKeys(env, json) {
   const entries = await Promise.all(
-    (await storedKeys(env)).map(async ({ name, id, hint }) => {
+    (await storedKeys(env)).map(async ({ name, id }) => {
       const raw = await env.KEYS.get(name);
       const stored = raw ? JSON.parse(raw) : {};
       // Defaults rather than a spread of whatever is stored: a record written by an older
@@ -206,7 +206,7 @@ async function listInterviewKeys(env, json) {
       // renders as "NaNm left".
       return {
         id,
-        hint: hint ?? stored.hint ?? "…",
+        hint: stored.hint ?? "…",
         label: stored.label ?? "",
         engine: engineOf(stored.engine),
         issuedAt: stored.issuedAt ?? 0,
