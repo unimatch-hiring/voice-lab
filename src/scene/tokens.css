@@ -302,10 +302,9 @@ body {
 }
 
 .voice-ring { color: var(--signal, var(--stage-playback)); }
-.mouth-frame[data-state="error"] .mouth-stack { filter: grayscale(65%) brightness(0.68); }
+.mouth-frame[data-state="error"] .mouth-stack { filter: grayscale(90%); }
 
 @media (prefers-reduced-motion: no-preference) {
-  .mouth-stack { transition: filter 360ms ease; }
   .voice-ring { transition: color 320ms ease; }
   [data-state="thinking"] .voice-ring { animation: thinking-pulse 2.4s ease-in-out infinite; }
 }
@@ -321,31 +320,83 @@ body {
 .mouth-frame[data-state="attentive"] { --signal: var(--stage-capture); }
 .mouth-frame[data-state="thinking"] { --signal: #bf8bff; }
 
-.mouth-stack {
+/* Only the raccoon moves. The matte follows the outer rim light and includes
+   the whole collar, jaw and suit. Leave room below the crop for either lean. */
+.portrait-stage {
   position: relative;
   aspect-ratio: 1;
+  max-width: 384px;
   border-radius: 8px;
   overflow: hidden;
-  background: #0b0e13;
+  background: radial-gradient(ellipse at 50% 54%, #3b444d, #1b2026 57%, #0b0d10 86%);
   border: 1px solid var(--rack-edge);
 }
-
+.mouth-stack {
+  position: absolute;
+  inset: 0;
+  mask: url("./silhouette.png") center / 100% 100% no-repeat;
+}
 .mouth-stack img {
   position: absolute;
   inset: 0;
   width: 100%;
   height: 100%;
-  object-fit: cover;
   user-select: none;
-  /* The sprites are 384 px. Stretching them past that softens the one part of the
-     picture the product is about, on top of whatever the animation does. */
-  image-rendering: auto;
 }
 
-/* Cap the stage at the sprite's own size rather than letting the grid column
-   stretch it. */
-.mouth-stack {
-  max-width: 384px;
+/* Five registered 192 × 80 drawings at (96,88) in the 384 px portrait.
+   Switch drawings atomically so there is never a second iris underneath. */
+.gaze {
+  position: absolute;
+  left: 25%;
+  top: 22.91667%;
+  width: 50%;
+  height: 20.83333%;
+  background: url("./gaze.webp") center var(--row, 0%) / 100% 500% no-repeat;
+  visibility: var(--eyes, hidden);
+}
+[data-state="attentive"] .gaze { --eyes: visible; --row: 50%; }
+[data-state="thinking"] .gaze { --eyes: visible; --row: 75%; }
+[data-state="attentive"] [data-startled] .gaze,
+[data-state="listening"] [data-startled] .gaze { --eyes: visible; --row: 100%; }
+[data-blink="half"] .gaze { --eyes: visible; --row: 0%; }
+[data-blink="closed"] .gaze,
+[data-state="error"] .gaze { --eyes: visible; --row: 25%; }
+
+@media (prefers-reduced-motion: no-preference) {
+  .mouth-stack {
+    transform-origin: 50% 70%;
+    transform: translateY(2.3%) rotate(0deg) scale(1.05);
+    transition: transform 480ms cubic-bezier(.22,.68,.23,1), filter 360ms ease;
+    animation: breathe 4.6s ease-in-out infinite;
+  }
+  [data-state="attentive"] .mouth-stack {
+    transform: translate(1.3%, 3%) rotate(4.5deg) scale(1.09);
+    animation: breathe 4.6s ease-in-out infinite, acknowledge 720ms 950ms ease-in-out;
+    animation-composition: replace, add;
+  }
+  [data-state="thinking"] .mouth-stack {
+    transform: translate(-1.2%, 3.2%) rotate(-4deg) scale(1.055);
+  }
+  [data-state="speaking"] .mouth-stack {
+    transform: translateY(1.5%) rotate(-.6deg) scale(1.085);
+  }
+  :is([data-state="attentive"], [data-state="listening"]) .mouth-stack[data-startled] {
+    transform: translateY(.6%) rotate(0deg) scale(1.025);
+    transition-duration: 205ms;
+  }
+  [data-state="error"] .mouth-stack {
+    transform: translateY(6%) rotate(0deg) scale(1.025);
+    animation-play-state: paused;
+  }
+}
+@keyframes breathe {
+  0%, 100% { translate: 0 .45%; rotate: -.32deg; }
+  45% { translate: 0 -.45%; rotate: .32deg; }
+}
+@keyframes acknowledge {
+  0%, 100% { translate: 0 0; }
+  42% { translate: 0 1.7%; }
 }
 
 /* The inlays stay registered to the full sprite. Vary their opacity by

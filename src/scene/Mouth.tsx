@@ -21,8 +21,12 @@ interface MouthProps {
   pose?: CharacterState | "ready" | "connecting" | "error" | "ended";
 }
 
+const STARTLE_MS = 620;
+const FIRST_BLINK_MS = 1800;
+
 export function Mouth({ source, pose, motion }: MouthProps) {
   const meter = useRef<SVGCircleElement>(null);
+  const portrait = useRef<HTMLDivElement>(null);
   const frames = useRef(new Map<string, HTMLImageElement>());
 
   // The callback lives in a ref and the loop starts once. Depending on the prop
@@ -38,6 +42,8 @@ export function Mouth({ source, pose, motion }: MouthProps) {
     let raf = 0;
     let state: MouthState = INITIAL;
     let closingMs = 0;
+    let blinkIn = FIRST_BLINK_MS;
+    const body = portrait.current!;
     let input = 0;
     const reduced = window.matchMedia?.("(prefers-reduced-motion: reduce)");
     function updateMeter(target: number, dt: number) {
@@ -50,6 +56,19 @@ export function Mouth({ source, pose, motion }: MouthProps) {
     }
     let shown = "";
     let last = performance.now();
+
+    function updateEyes(dt: number) {
+      // The cut also mutes stale audio until the next reply. Only its leading
+      // edge gets a reaction, even if the caller keeps talking for minutes.
+      const startled = motion?.handoff === "cut" && closingMs < STARTLE_MS;
+      body.toggleAttribute("data-startled", startled);
+      if (startled || reduced?.matches) blinkIn = FIRST_BLINK_MS;
+      else blinkIn -= dt;
+      // 45 ms down, 80 ms shut, 60 ms up. Never crossfade pupils.
+      if (blinkIn <= -185) blinkIn = 3000 + Math.random() * 3100;
+      const blink = blinkIn > 0 ? "" : blinkIn > -45 || blinkIn < -125 ? "half" : "closed";
+      if (body.dataset.blink !== blink) body.dataset.blink = blink;
+    }
 
     const show = (key: string) => {
       if (key === shown) return;
@@ -67,6 +86,7 @@ export function Mouth({ source, pose, motion }: MouthProps) {
       last = now;
 
       if (document.hidden) return;
+      updateEyes(dt);
       updateMeter(motion?.input ?? 0, dt);
       if (motion?.handoff === "cut") {
         // Ignore stale playback immediately. Step through opaque sprites over
@@ -89,7 +109,10 @@ export function Mouth({ source, pose, motion }: MouthProps) {
     // defect as any other stuck mouth, so leaving is treated as the sound stopping.
     const onHidden = () => {
       if (document.visibilityState !== "hidden") return;
-      closingMs = 0;
+      closingMs = STARTLE_MS;
+      blinkIn = FIRST_BLINK_MS;
+      body.removeAttribute("data-startled");
+      body.dataset.blink = "";
       input = 0;
       meter.current?.style.removeProperty("stroke-dashoffset");
       state = { ...INITIAL, shape: state.shape };
@@ -127,23 +150,26 @@ export function Mouth({ source, pose, motion }: MouthProps) {
         </svg>
         <span role={pose && pose !== "ready" ? "status" : undefined}>{status}</span>
       </figcaption>
-      <div className="mouth-stack" aria-hidden="true">
-        {FRAME_KEYS.map((k) => (
-          <img
-            key={k}
-            ref={(el) => {
-              if (el) frames.current.set(k, el);
-              else frames.current.delete(k);
-            }}
-            src={`${import.meta.env.BASE_URL}${spriteOf(k)}`}
-            alt=""
-            draggable={false}
-            // Opacity is only ever 0 or 1. A partial value would composite one
-            // mouth over another, which is where the ghosting came from.
-            style={{ opacity: 0 }}
-          />
-        ))}
-        {pose && <CharacterLighting />}
+      <div className="portrait-stage" aria-hidden="true">
+        <div className="mouth-stack" ref={portrait}>
+          {FRAME_KEYS.map((k) => (
+            <img
+              key={k}
+              ref={(el) => {
+                if (el) frames.current.set(k, el);
+                else frames.current.delete(k);
+              }}
+              src={`${import.meta.env.BASE_URL}${spriteOf(k)}`}
+              alt=""
+              draggable={false}
+              // Opacity is only ever 0 or 1. A partial value would composite one
+              // mouth over another, which is where the ghosting came from.
+              style={{ opacity: 0 }}
+            />
+          ))}
+          {pose && <span className="gaze" />}
+          {pose && <CharacterLighting />}
+        </div>
       </div>
     </figure>
   );

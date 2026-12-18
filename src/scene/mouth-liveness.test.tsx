@@ -173,3 +173,39 @@ test("a barge-in closes through intermediate frames despite stale loud audio", (
     frames.restore();
   }
 });
+
+test("the portrait blinks through both eyelid positions without changing the jaw", () => {
+  const frames = frameRunner();
+  try {
+    const { container } = render(<Mouth pose="ready" source={() => null} />);
+    const body = container.querySelector<HTMLElement>(".mouth-stack")!;
+    const states = [""];
+    for (let i = 0; i < 150; i++) {
+      frames.tick(1);
+      const blink = body.dataset.blink!;
+      if (states.at(-1) !== blink) states.push(blink);
+    }
+    expect(states).toEqual(["", "half", "closed", "half", ""]);
+    expect(litFrames(container)).toEqual(["rest"]);
+  } finally {
+    frames.restore();
+  }
+});
+
+test("surprise subsides while an interruption still suppresses stale audio", () => {
+  const frames = frameRunner();
+  const motion: import("./characterModel").CharacterMotion = {};
+  try {
+    const { container } = render(<Mouth pose="attentive" motion={motion} source={() => LOUD} />);
+    const body = container.querySelector(".mouth-stack")!;
+    frames.tick(10);
+    motion.handoff = "cut";
+    frames.tick(8);
+    expect(body.hasAttribute("data-startled")).toBe(true);
+    frames.tick(40);
+    expect(body.hasAttribute("data-startled")).toBe(false);
+    expect(litFrames(container)).toEqual(["rest"]);
+  } finally {
+    frames.restore();
+  }
+});
