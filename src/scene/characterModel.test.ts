@@ -265,3 +265,38 @@ test("lighting normalizes each input source only inside candidate speech", () =>
   answer(50, "vad", 1);
   expect(motion.input).toBe(0);
 });
+
+test.each([
+  ["Hello there!", "greeting"],
+  ["Можете повторить, пожалуйста?", "repeat"],
+  ["What changed?", "curious"],
+  ["A short sentence. ".repeat(8), "explaining"],
+  ["До встречи!", "goodbye"],
+  ["Пока что всё работает.", "neutral"],
+])("expressions follow the agent's reply only during playback (%s)", (text, expected) => {
+  stop();
+  const motion: import("./characterModel").CharacterMotion = {};
+  stop = observeCharacter(bus, () => {}, motion);
+  bus.emit({ type: "stt-result", result: { text: "Hello!", words: [] } });
+  bus.emit({ type: "agent-reply", text, at: 0 });
+  expect(motion.expression).toBeUndefined();
+  start("playback");
+  expect(motion.expression).toBe(expected);
+  end("playback");
+  expect(motion.expression).toBeUndefined();
+  start("playback");
+  expect(motion.expression).toBe("neutral");
+});
+
+test("streamed intent can change during the reply and is cleared on error", () => {
+  stop();
+  const motion: import("./characterModel").CharacterMotion = {};
+  stop = observeCharacter(bus, () => {}, motion);
+  start("playback");
+  for (const token of ["Could you ", "repeat", " that?"]) {
+    bus.emit({ type: "llm-token", token, at: 0 });
+  }
+  expect(motion.expression).toBe("repeat");
+  bus.emit({ type: "stage-error", stage: "playback", at: 1, message: "test" });
+  expect(motion.expression).toBeUndefined();
+});

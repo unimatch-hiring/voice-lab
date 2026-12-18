@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, type CSSProperties } from "react";
 import { FRAME_KEYS, MOUTH_SPRITES, spriteOf } from "../lib/mouthFrames";
 import { frameOf, step, INITIAL, type MouthState } from "../lib/mouthFrame";
 import { mouthLevel } from "../lib/mouthLevel";
@@ -22,6 +22,10 @@ interface MouthProps {
   motion?: CharacterMotion;
   pose?: CharacterState | "ready" | "connecting" | "error" | "ended";
 }
+
+const texture = {
+  "--rest": `url(${import.meta.env.BASE_URL}${MOUTH_SPRITES.rest})`,
+} as CSSProperties;
 
 export function Mouth({ source, pose, motion }: MouthProps) {
   const lights = useRef<SVGSVGElement>(null);
@@ -95,10 +99,13 @@ export function Mouth({ source, pose, motion }: MouthProps) {
         if (phase >= 1 || reduced?.matches) motion.nodAt = undefined;
         else dip = Math.sin(Math.PI * phase) ** 2;
       }
+      const expression = reduced?.matches ? "neutral" : motion?.expression ?? "neutral";
+      if (head.current!.dataset.expression !== expression) head.current!.dataset.expression = expression;
       const style = head.current!.style;
       if (speech || dip) {
-        const beat = speech?.beat ?? 0;
-        const tilt = speech?.tilt ?? 0;
+        const emphasis = expression === "explaining" ? 0.45 : 1;
+        const beat = (speech?.beat ?? 0) * emphasis;
+        const tilt = (speech?.tilt ?? 0) * emphasis;
         style.transform = `translateY(${(dip * 1.4 - beat * 0.72).toFixed(3)}%) rotate(${(tilt * 0.8).toFixed(3)}deg) scaleY(${1 - dip * 0.015})`;
         style.setProperty("--brow-lift", `${(-beat * 0.48).toFixed(3)}%`);
       } else if (style.transform) {
@@ -116,6 +123,7 @@ export function Mouth({ source, pose, motion }: MouthProps) {
       speech = undefined;
       input = 0;
       light(0, 0);
+      head.current!.dataset.expression = "neutral";
       head.current!.style.transform = "";
       head.current!.style.removeProperty("--brow-lift");
       state = { ...INITIAL, shape: state.shape };
@@ -139,9 +147,8 @@ export function Mouth({ source, pose, motion }: MouthProps) {
       </figcaption>
       <div className="mouth-stack" aria-label="Response articulation">
         <div className="character-pose">
-          <div className="character-body">
-            <div className="character-armor" aria-hidden="true"
-              style={{ backgroundImage: `url(${import.meta.env.BASE_URL}${MOUTH_SPRITES.rest})` }} />
+          <div className="character-body" style={texture}>
+            <div className="character-armor" aria-hidden="true" />
             <div ref={head} className="character-head" aria-hidden="true">
               {FRAME_KEYS.map((k) => (
                 <img
@@ -158,8 +165,8 @@ export function Mouth({ source, pose, motion }: MouthProps) {
                   style={{ opacity: 0 }}
                 />
               ))}
-              <div className="character-brows" aria-hidden="true"
-                style={{ backgroundImage: `url(${import.meta.env.BASE_URL}${MOUTH_SPRITES.rest})` }} />
+              <div className="character-ears" aria-hidden="true" />
+              <div className="character-brows" aria-hidden="true" />
               <CharacterEyes />
             </div>
             <CharacterLighting ref={lights} />

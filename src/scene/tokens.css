@@ -404,8 +404,11 @@ body {
 }
 
 /* Blend only at the neck. Keep the resting muzzle out of the underlay. */
+.character-armor, .character-brows, .character-ears::before, .character-ears::after {
+  background: var(--rest) center / cover;
+}
+
 .character-armor {
-  background-size: cover;
   clip-path: inset(54% 0 0);
 }
 
@@ -418,7 +421,6 @@ body {
 .character-brows {
   position: absolute;
   inset: 0;
-  background-size: cover;
   mask-image:
     radial-gradient(ellipse 8% 4% at 39% 30%, black 50%, transparent),
     radial-gradient(ellipse 8% 4% at 61% 30%, black 50%, transparent);
@@ -452,6 +454,27 @@ body {
 }
 
 @media (prefers-reduced-motion: no-preference) {
+  /* Move the original ear and some surrounding background together. The
+     feathered base stays attached to the skull while the tip pivots. */
+  .character-ears::before, .character-ears::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    transition: transform 280ms ease-out;
+    mask-image: radial-gradient(ellipse 14% 16% at var(--ear-x) 18%, black 65%, transparent);
+    transform-origin: var(--ear-x) 28%;
+  }
+  .character-ears::before { --ear-x: 30%; }
+  .character-ears::after { --ear-x: 70%; }
+  [data-expression="greeting"] .character-ears::before { transform: translateY(-1%) rotate(3deg); }
+  [data-expression="greeting"] .character-ears::after { transform: translateY(-1%) rotate(-3deg); }
+  [data-expression="greeting"] .character-brows { translate: 0 -0.45%; }
+  [data-expression="repeat"] .character-ears::after { transform: rotate(7deg); }
+  .character-head { transition: rotate 320ms ease, scale 320ms ease; }
+  [data-expression="curious"] { rotate: 1.8deg; scale: 1.04; }
+  [data-expression="goodbye"] { animation: farewell 620ms ease-in-out; }
+  .character-brows { transition: translate 200ms ease; }
+
   .character-pose {
     transition: transform 420ms ease-in-out;
   }
@@ -494,6 +517,10 @@ body {
 
 /* Amplitudes are sized for a ~260 px frame: at 0.5% the motion was about 1 px and read as a still. */
 /* A small amount of zoom keeps the edges inside the frame as the portrait rises. */
+@keyframes farewell {
+  40% { translate: 0 1.6%; }
+}
+
 @keyframes breathe {
   0%, 100% { transform: none; }
   45% { transform: translateY(-1.2%) scale(1.025); }

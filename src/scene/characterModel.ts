@@ -1,5 +1,6 @@
 import type { EventBus } from "../lib/events";
 import type { StageName } from "../lib/types";
+import { expressionOf, type Expression } from "./expression";
 import { Listener, activity } from "./listener";
 
 export type CharacterState = "listening" | "attentive" | "thinking" | "speaking";
@@ -11,6 +12,7 @@ const MAX_THINK_MS = 12_000;
 const MAX_ATTENTIVE_MS = 12_000;
 
 export interface CharacterMotion {
+  expression?: Expression;
   input?: number;
   nodAt?: number;
   handoff?: "cut" | "ease";
@@ -22,6 +24,7 @@ export function observeCharacter(
   motion: CharacterMotion = {},
 ) {
   const listener = new Listener(() => { motion.nodAt = performance.now(); });
+  let reply = "";
   let state: CharacterState = "listening";
   let timer: ReturnType<typeof setTimeout> | undefined;
   let resetTimer: ReturnType<typeof setTimeout> | undefined;
@@ -41,6 +44,11 @@ export function observeCharacter(
     if (next === "attentive") resetTimer = setTimeout(reset, MAX_ATTENTIVE_MS);
     state = next;
     onChange(next);
+  }
+
+  function clearReply() {
+    reply = "";
+    motion.expression = undefined;
   }
 
   function cancelGesture() {
@@ -68,6 +76,13 @@ export function observeCharacter(
   }
 
   const unsubscribe = bus.on((event) => {
+    if (event.type === "agent-reply" || event.type === "llm-token") {
+      if (document.hidden) return;
+      // Text may lead playback or arrive mid-sentence. Keep just this turn.
+      reply = (event.type === "agent-reply" ? event.text : reply + event.token).slice(-1024);
+      if (state === "speaking") motion.expression = expressionOf(reply);
+      return;
+    }
     if (event.type === "audio-level") {
       if (speech.size && !document.hidden) {
         sampled = true;
@@ -85,6 +100,7 @@ export function observeCharacter(
       return;
     }
     if (event.type === "turn-end") {
+      clearReply();
       motion.handoff = event.interrupted ? "cut" : "ease";
       if (event.interrupted && !document.hidden) {
         reset("attentive");
@@ -95,16 +111,19 @@ export function observeCharacter(
     // Both providers open the new capture turn synchronously after turn-end.
     if (event.type === "turn-start" && motion.handoff === "cut") return;
     if (event.type === "turn-start" || event.type === "stage-error") {
+      clearReply();
       if (event.type === "stage-error") motion.handoff = "cut";
       reset();
       return;
     }
     if (event.type === "stage-start" && event.stage === "playback") {
       motion.handoff = undefined;
+      motion.expression = expressionOf(reply);
       reset("speaking");
       return;
     }
     if (event.type === "stage-end" && event.stage === "playback") {
+      clearReply();
       reset();
       return;
     }
@@ -114,6 +133,7 @@ export function observeCharacter(
     // A second transcript can arrive while the original LLM lane is still open.
     // Keep the current pose through a fast reply, including synthesis latency.
     if (event.type === "stt-result" || (event.type === "stage-start" && event.stage === "llm")) {
+      clearReply();
       cancelGesture();
       speech.clear();
       waitForReply();
@@ -140,12 +160,15 @@ export function observeCharacter(
   });
 
   function onVisibilityChange() {
-    if (document.hidden && state !== "speaking") reset();
+    if (!document.hidden) return;
+    clearReply();
+    if (state !== "speaking") reset();
   }
 
   document.addEventListener("visibilitychange", onVisibilityChange);
   return () => {
     unsubscribe();
+    clearReply();
     motion.handoff = undefined;
     cancelGesture();
     clearTimeout(timer);
