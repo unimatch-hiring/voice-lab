@@ -296,19 +296,27 @@ test("the user talking over the agent drops queued audio and ends the reply", as
 
   expect(audio.flushed, "queued agent audio would talk over the user").toBe(1);
   expect(lanes(events, "stage-end")).toContain("tts");
+  audio.drain();
+  expect(events.filter(e => e.type === "turn-end")).toMatchObject([
+    { interrupted: true, metrics: turns[0] },
+  ]);
   expect(turns, "the interrupted turn is still reported").toHaveLength(1);
 });
 
 test("a reply ends when playback drains, not when the server finishes sending", async () => {
   // AgentAudioDone means the last chunk left Deepgram; the user may still be hearing it.
-  const { socket, audio, turns } = await harness();
+  const { socket, audio, turns, events } = await harness();
 
   socket.emit({ type: "ConversationText", role: "user", content: "hi" });
   socket.audio();
   socket.emit({ type: "AgentAudioDone" });
   expect(turns).toHaveLength(0);
+  expect(events.some(e => e.type === "turn-end")).toBe(false);
 
   audio.drain();
+  expect(events.filter(e => e.type === "turn-end")).toMatchObject([
+    { interrupted: false, metrics: turns[0] },
+  ]);
   expect(turns).toHaveLength(1);
 });
 

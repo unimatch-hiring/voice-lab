@@ -203,3 +203,23 @@ test("the agent's own voice in the microphone is not the candidate speaking", as
 
   expect(lanes(events, "stage-start")).not.toContain("vad");
 });
+
+test("a confirmed interruption ends playback once, before the next capture turn", async () => {
+  const { events, turns, session } = await harness();
+  handlers.onModeChange({ mode: "speaking" });
+  handlers.onVadScore({ vadScore: 1 });
+  expect(turns).toHaveLength(0);
+  handlers.onInterruption({});
+  expect(session.mouthSpectrum()).toBeNull();
+  handlers.onModeChange({ mode: "listening" });
+  handlers.onModeChange({ mode: "speaking" });
+  handlers.onModeChange({ mode: "listening" });
+  expect(events.filter(e => e.type === "turn-end")).toMatchObject([
+    { interrupted: true, metrics: turns[0] },
+    { interrupted: false, metrics: turns[1] },
+  ]);
+  expect(events.findIndex(e => e.type === "turn-end")).toBeLessThan(
+    events.findIndex(e => e.type === "turn-start"),
+  );
+  await session.stop();
+});

@@ -59,12 +59,20 @@ export function Mouth({ source, pose, motion }: MouthProps) {
       last = now;
 
       if (document.hidden) return;
-      const spectrum = read.current();
+      const cut = motion?.handoff === "cut";
+      const spectrum = cut ? null : read.current();
       const level = spectrum ? mouthLevel(spectrum) : null;
-      state = step(state, level, spectrum ? shapeOf(spectrum) : state.shape, dt);
+      state = cut ? INITIAL : step(state, level, spectrum ? shapeOf(spectrum) : state.shape, dt);
       if (level !== null && !reduced?.matches) {
         speech ??= new SpeechMotion();
         speech.step(level, dt);
+      } else if (speech && motion?.handoff === "ease" && !reduced?.matches) {
+        // Ease back to eye contact without finishing a beat after the audio.
+        const decay = Math.exp(-dt / 105);
+        speech.tilt *= decay;
+        speech.beat *= decay;
+        speech.energy *= decay;
+        if (speech.energy + Math.abs(speech.tilt) + speech.beat < 0.01) speech = undefined;
       } else speech = undefined;
 
       let dip = 0;

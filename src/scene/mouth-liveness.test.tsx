@@ -153,3 +153,19 @@ test("head and brow movement share the single mouth sample per frame", () => {
     frames.restore();
   }
 });
+
+test("a barge-in cancels the gesture and closes even a stale loud frame immediately", () => {
+  const frames = frameRunner();
+  const motion: import("./characterModel").CharacterMotion = {};
+  try {
+    const { container } = render(<Mouth motion={motion} source={() => LOUD} />);
+    frames.tick(15);
+    expect(litFrames(container)).not.toEqual(["rest"]);
+    motion.handoff = "cut";
+    frames.tick(1);
+    expect(litFrames(container)).toEqual(["rest"]);
+    expect(container.querySelector<HTMLElement>(".character-head")!.style.transform).toBe("");
+  } finally {
+    frames.restore();
+  }
+});

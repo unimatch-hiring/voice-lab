@@ -12,6 +12,7 @@ const MAX_ATTENTIVE_MS = 12_000;
 
 export interface CharacterMotion {
   nodAt?: number;
+  handoff?: "cut" | "ease";
 }
 
 export function observeCharacter(
@@ -80,11 +81,23 @@ export function observeCharacter(
       }
       return;
     }
+    if (event.type === "turn-end") {
+      motion.handoff = event.interrupted ? "cut" : "ease";
+      if (event.interrupted && !document.hidden) {
+        reset("attentive");
+        schedule("listening", HOLD_MS);
+      }
+      return;
+    }
+    // Both providers open the new capture turn synchronously after turn-end.
+    if (event.type === "turn-start" && motion.handoff === "cut") return;
     if (event.type === "turn-start" || event.type === "stage-error") {
+      if (event.type === "stage-error") motion.handoff = "cut";
       reset();
       return;
     }
     if (event.type === "stage-start" && event.stage === "playback") {
+      motion.handoff = undefined;
       reset("speaking");
       return;
     }
@@ -129,6 +142,7 @@ export function observeCharacter(
   document.addEventListener("visibilitychange", onVisibilityChange);
   return () => {
     unsubscribe();
+    motion.handoff = undefined;
     cancelGesture();
     clearTimeout(timer);
     clearTimeout(resetTimer);

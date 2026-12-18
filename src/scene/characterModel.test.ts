@@ -223,3 +223,27 @@ test("a pending listener gesture is cancelled by a reply or renewed speech", () 
   vi.advanceTimersByTime(500);
   expect(motion.nodAt).toBeUndefined();
 });
+
+test("only a confirmed interruption cuts a gesture and holds attention across turn-start", () => {
+  stop();
+  const motion: import("./characterModel").CharacterMotion = {};
+  stop = observeCharacter(bus, s => changes.push(s), motion);
+  const metrics = { stages: {}, totalMs: 0, llmTokens: 0, ttsChars: 0 };
+  start("playback");
+  answer(100, "vad", 1);
+  expect(motion.handoff).toBeUndefined();
+  end("playback");
+  bus.emit({ type: "turn-end", at: 150, interrupted: true, metrics });
+  bus.emit({ type: "turn-start", at: 150 });
+  expect(changes.at(-1)).toBe("attentive");
+  expect(motion.handoff).toBe("cut");
+  vi.advanceTimersByTime(500);
+  expect(changes.at(-1)).toBe("listening");
+  start("playback");
+  expect(motion.handoff).toBeUndefined();
+  end("playback");
+  bus.emit({ type: "turn-end", at: 650, metrics });
+  bus.emit({ type: "turn-start", at: 650 });
+  expect(motion.handoff).toBe("ease");
+  expect(changes.at(-1)).toBe("listening");
+});
