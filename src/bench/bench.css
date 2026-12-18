@@ -101,3 +101,27 @@
   color: var(--rack-dim);
   text-wrap: pretty;
 }
+
+.behavior-bench { margin-top: 24px; }
+
+.behavior-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) clamp(240px, 32vw, 340px);
+  gap: var(--gap);
+  align-items: center;
+}
+
+.behavior-controls {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 14px;
+}
+
+.behavior-controls .settings-row { width: 100%; }
+.behavior-controls .mouth-frame { width: 100%; }
+
+@media (max-width: 720px) {
+  .behavior-layout { grid-template-columns: minmax(0, 1fr); }
+  .behavior-layout .mouth-frame { width: min(100%, 320px); justify-self: center; }
+}

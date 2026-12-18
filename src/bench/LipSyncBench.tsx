@@ -4,6 +4,7 @@ import { Desmoother, mouthLevel, resampleToSdkLayout } from "../lib/mouthLevel";
 import { shapeOf } from "../lib/mouthShape";
 import "../scene/tokens.css";
 import "./bench.css";
+import { CharacterBehaviorBench } from "./CharacterBehaviorBench";
 
 /**
  * A microphone-free bench for the mouth: recorded speech replayed through the same
@@ -238,6 +239,8 @@ export function LipSyncBench() {
           </div>
         </div>
       </section>
+
+      <CharacterBehaviorBench />
 
       <audio
         ref={audioRef}
