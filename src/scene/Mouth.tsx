@@ -3,6 +3,7 @@ import { FRAME_KEYS, spriteOf } from "../lib/mouthFrames";
 import { frameOf, step, INITIAL, type MouthState } from "../lib/mouthFrame";
 import { mouthLevel } from "../lib/mouthLevel";
 import { shapeOf } from "../lib/mouthShape";
+import { CharacterEyes } from "./CharacterEyes";
 import type { CharacterState } from "./characterModel";
 
 /**
@@ -101,6 +102,7 @@ export function Mouth({ source, pose }: MouthProps) {
                 style={{ opacity: 0 }}
               />
             ))}
+            <CharacterEyes />
           </div>
         </div>
       </div>

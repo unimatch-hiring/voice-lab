@@ -394,6 +394,7 @@ body {
   max-width: 384px;
 }
 
+.character-eyes,
 .character-pose,
 .character-body {
   position: absolute;
