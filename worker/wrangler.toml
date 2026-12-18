@@ -37,7 +37,7 @@ LLM_MAX_TOKENS = "1024"
 # to sweep them. Every caller holds one of these; there is no permanent token.
 [[kv_namespaces]]
 binding = "KEYS"
-id = "5fc3e04365264ee897f5569ea3aafbbe"
+id = "7bc2a66261c1450dbbc549db5d0e29dc"
 
 # Rate limits count per Cloudflare location and are permissive by design: they raise the
 # price of a script rather than cap it. The exact counting lives in AddressGuard below.
