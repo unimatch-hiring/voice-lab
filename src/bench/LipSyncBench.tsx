@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Mouth } from "../scene/Mouth";
+import { CharacterBench } from "./CharacterBench";
 import { Desmoother, mouthLevel, resampleToSdkLayout } from "../lib/mouthLevel";
 import { shapeOf } from "../lib/mouthShape";
 import "../scene/tokens.css";
@@ -87,7 +88,7 @@ export function LipSyncBench() {
   // exactly what a viewer sees, and the mouth stays unaware it is being watched.
   useEffect(() => {
     const id = setInterval(() => {
-      const lit = [...document.querySelectorAll<HTMLImageElement>(".mouth-stack img")].find(
+      const lit = [...document.querySelectorAll<HTMLImageElement>(".lip-sync .mouth-stack img")].find(
         (el) => Number(el.style.opacity) > 0,
       );
       const name = lit?.getAttribute("src")?.split("/").pop()?.replace(".png", "");
@@ -160,7 +161,9 @@ export function LipSyncBench() {
         </p>
       </header>
 
-      <section className="panel">
+      <CharacterBench />
+
+      <section className="panel lip-sync">
         <div className="panel-head">
           <span className="mode" data-live={playing && !killed}>
             {killed ? "signal cut" : playing ? "playing" : "idle"}

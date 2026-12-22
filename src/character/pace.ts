@@ -1,0 +1,55 @@
+/** How much of the picture to draw: share of the coat, and pixels per CSS pixel at most. */
+export interface Quality {
+  hair: number;
+  density: number;
+}
+
+export const QUALITIES: readonly Quality[] = [
+  { hair: 1, density: 2 },
+  { hair: 0.6, density: 1.6 },
+  { hair: 0.35, density: 1.25 },
+];
+
+/** Slower than this and something has to go; 60 Hz is 16.7 ms, a phone saving power 33 ms. */
+const SLOW_MS = 24;
+/** Past this even the simplest drawing is worse than a still portrait. */
+const HOPELESS_MS = 45;
+/** A verdict takes this long to reach, or one busy moment would decide it… */
+const SAMPLE_MS = 1000;
+/** …and this many frames, so a single stall is not a verdict either. */
+const SAMPLE_FRAMES = 4;
+/** A gap this long is a sleeping tab, not a slow one. */
+const ASLEEP_MS = 1500;
+
+/** Watches the frame rate and gives up quality, then the 3D itself, before the page suffers. */
+export class Pace {
+  fps = 0;
+  private frames = 0;
+  private spent = 0;
+
+  constructor(public level: number) {}
+
+  get quality(): Quality {
+    return QUALITIES[this.level];
+  }
+
+  /** Feed the time since the last frame. */
+  frame(ms: number): "keep" | "lower" | "stop" {
+    if (ms > ASLEEP_MS) {
+      this.frames = this.spent = 0;
+      return "keep";
+    }
+    this.frames += 1;
+    this.spent += ms;
+    if (this.spent < SAMPLE_MS || this.frames < SAMPLE_FRAMES) return "keep";
+    const mean = this.spent / this.frames;
+    this.fps = 1000 / mean;
+    this.frames = this.spent = 0;
+    if (mean <= SLOW_MS) return "keep";
+    if (this.level < QUALITIES.length - 1) {
+      this.level += 1;
+      return "lower";
+    }
+    return mean > HOPELESS_MS ? "stop" : "keep";
+  }
+}

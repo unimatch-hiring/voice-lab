@@ -1,0 +1,13 @@
+/* The canvas lies over the portrait's closed-mouth frame and fades in once it draws, so the
+   box never flashes empty and never changes size. */
+.character canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+  opacity: 0;
+  transition: opacity 400ms ease;
+}
+
+.character[data-look="live"] canvas { opacity: 1; }
