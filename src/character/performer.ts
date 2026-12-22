@@ -1,6 +1,8 @@
 import type { Shape } from "../lib/mouthFrames";
 import type { Mood } from "./mood";
 import { REST, type Pose } from "./pose";
+import { clamp, smooth } from "./rig/math";
+import { Spring } from "./rig/spring";
 
 /** What the character can sense this frame. */
 export interface Senses {
@@ -14,42 +16,19 @@ export interface Senses {
   heard: number;
 }
 
-/**
- * A value with weight: it accelerates towards the target, and with `damping` under 1 it
- * overshoots a little. Every part of the body goes through one of these, which is why
- * nothing starts or stops dead, and why changing one's mind mid-move looks like that.
- */
-class Spring {
-  velocity = 0;
-  constructor(
-    public value: number,
-    private readonly speed: number,
-    private readonly damping = 1,
-  ) {}
-
-  to(target: number, dt: number): number {
-    const steps = Math.max(1, Math.ceil(dt / 0.008));
-    const h = dt / steps;
-    for (let i = 0; i < steps; i++) {
-      this.velocity += (this.speed * this.speed * (target - this.value) - 2 * this.damping * this.speed * this.velocity) * h;
-      this.value += this.velocity * h;
-    }
-    return this.value;
-  }
-}
-
 /** Moves a share of the way that does not depend on the frame rate. */
 const ease = (from: number, to: number, seconds: number, dt: number) =>
   to + (from - to) * Math.exp(-dt / seconds);
-const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
-const smooth = (a: number, b: number, x: number) => {
-  const t = clamp((x - a) / (b - a), 0, 1);
-  return t * t * (3 - 2 * t);
-};
 /** One hump over a gesture's life: quick in, slower out. */
 const hump = (t: number, peak: number) => smooth(0, peak, t) * (1 - smooth(peak, 1, t));
 
 type Part = Partial<Record<keyof Pose, number>>;
+
+/** What a trick asks of the face: `face` through its springs, `jolt` straight on top. */
+export interface Direction {
+  face?: Part;
+  jolt?: Part;
+}
 
 interface Gesture {
   age: number;
@@ -95,6 +74,10 @@ const WEIGHTED = Object.keys(WEIGHT) as (keyof Pose)[];
 
 export class Performer {
   readonly pose: Pose = { ...REST };
+  /** Counters the hands follow: phrases begun, stressed syllables, and how strong the last was. */
+  phrases = 0;
+  beats = 0;
+  force = 0;
 
   private readonly springs = Object.fromEntries(
     WEIGHTED.map((k) => [k, new Spring(REST[k], ...WEIGHT[k]!)]),
@@ -148,7 +131,11 @@ export class Performer {
 
   constructor(private readonly random: () => number = Math.random) {}
 
-  update(dt: number, senses: Senses): Pose {
+  update(dt: number, sensed: Senses, trick: Direction | null = null): Pose {
+    // Nobody ponders in mid-somersault: performing, he is with the visitor.
+    const busy = trick && (sensed.mood === "thinking" || sensed.mood === "resting");
+    const senses: Senses = busy ? { ...sensed, mood: "listening" } : sensed;
+    if (trick) this.lookAtVisitor(0.4);
     this.time += dt;
     this.moodAge += dt;
     if (senses.mood !== this.mood) this.turnTo(senses.mood);
@@ -160,7 +147,7 @@ export class Performer {
     this.fidget(dt);
     this.aimEyes(dt);
 
-    const target = this.compose(dt);
+    const target = this.compose(trick?.face);
     const pose = this.pose;
     for (const key of WEIGHTED) pose[key] = this.springs[key].to(target[key], dt);
 
@@ -176,6 +163,11 @@ export class Performer {
     pose.sniff = target.sniff;
     pose.pupil = clamp(pose.pupil, 0, 1);
     pose.glow = Math.max(0, pose.glow);
+    // Springs start from their own values each frame, so what is added here does not pile up.
+    for (const [key, value] of Object.entries(trick?.jolt ?? {}) as [keyof Pose, number][]) {
+      // A trick may laugh, but never talks over the reply.
+      pose[key] = key === "jaw" || key === "wide" ? Math.max(pose[key], value) : pose[key] + value;
+    }
     return pose;
   }
 
@@ -205,6 +197,7 @@ export class Performer {
       this.side = this.random() < 0.72 ? this.side : -this.side;
     } else if (next === "speaking") {
       this.quickBreath();
+      this.phrases += 1;
       if (before === "thinking") this.flashBrows(0.45);
       if (this.random() < 0.6) this.triggerBlink();
     } else if (next === "listening" && before === "speaking") {
@@ -335,6 +328,7 @@ export class Performer {
 
   /** Each phrase is said to the visitor from a slightly different angle. */
   private newPhrase(): void {
+    this.phrases += 1;
     const turn = this.random() < 0.5 ? -1 : 1;
     this.carriage = { yaw: turn * this.between(0.03, 0.15), roll: turn * this.between(-0.03, 0.10), pitch: this.between(-0.03, 0.03) };
     this.quickBreath();
@@ -343,6 +337,8 @@ export class Performer {
 
   /** A stressed syllable: the head marks it, sometimes the brows or a shoulder do. */
   private beat(force: number): void {
+    this.beats += 1;
+    this.force = force;
     const kind = this.random();
     const tilt = (this.random() < 0.5 ? -1 : 1) * force;
     this.play(this.between(0.34, 0.5), (t) => ({ pitch: 0.085 * force * hump(t, 0.32), roll: kind > 0.6 ? 0.055 * tilt * hump(t, 0.4) : 0, yaw: kind > 0.8 ? 0.05 * tilt * hump(t, 0.4) : 0 }));
@@ -425,7 +421,7 @@ export class Performer {
 
   // ── putting it together ────────────────────────────────────────────────────
 
-  private compose(dt: number): Pose {
+  private compose(asked: Part | undefined): Pose {
     const target: Pose = { ...REST, sniff: 0 };
     const add = (part: Part) => {
       for (const key in part) target[key as keyof Pose] += part[key as keyof Pose]!;
@@ -450,6 +446,7 @@ export class Performer {
       add({ glow: 0.4 * this.heardSlow });
     }
     for (const g of this.gestures) add(g.at(clamp(g.age / g.length, 0, 1)));
+    if (asked) add(asked);
     return target;
   }
 

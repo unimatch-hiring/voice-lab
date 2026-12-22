@@ -14,6 +14,12 @@ describe("pickRoute", () => {
     expect(pickRoute("", true)).toBe("app");
   });
 
+  it("opens the whole-window stage, in a preview too, and its bench", () => {
+    expect(pickRoute("?stage", false)).toBe("stage");
+    expect(pickRoute("?stage", true)).toBe("stage");
+    expect(pickRoute("?stage&bench", false)).toBe("stage-bench");
+  });
+
   it("opens the bench", () => {
     expect(pickRoute("?bench", false)).toBe("bench");
   });

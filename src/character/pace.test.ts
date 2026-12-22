@@ -35,3 +35,8 @@ test("waking up from the background is not slowness", () => {
   }
   expect(pace.level).toBe(0);
 });
+
+test("frames that each take longer than a nap are not naps", () => {
+  const pace = new Pace(0);
+  expect(feed(pace, 2500, 2)).toEqual(["stop"]);
+});
