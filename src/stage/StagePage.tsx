@@ -5,6 +5,8 @@ import { useConversation } from "../lib/useConversation";
 import { StageView } from "./StageView";
 import { useIdle, useScreenOn } from "./screen";
 
+const NOT_KEPT = "This browser does not let the page save the token. It works until you close or reload the page.";
+
 /**
  * `?stage`: the same conversation as on the main page with nothing on the screen but the
  * character. The key is typed here once and kept where the main page keeps it.
@@ -16,6 +18,8 @@ export function StagePage() {
   const [changingKey, setChangingKey] = useState(false);
   /** Pressed with a new key: the start waits until the page has taken the key in. */
   const [wanted, setWanted] = useState(false);
+  /** The browser refused to store the key, so it lives only as long as this page. */
+  const [forgetful, setForgetful] = useState(false);
   const hidden = useIdle(talking);
   useScreenOn(talking);
 
@@ -30,7 +34,10 @@ export function StagePage() {
     const key = draft.trim();
     if (!asksForKey || (!key && !config.offline)) return void toggleConversation();
     if (!key) return;
-    await saveToken(key);
+    await saveToken(key).then(
+      () => setForgetful(false),
+      () => setForgetful(true),
+    );
     setStoredToken(key);
     setDraft("");
     setChangingKey(false);
@@ -42,7 +49,7 @@ export function StagePage() {
   return (
     <StageView character={character} hidden={hidden}>
       <p className="stage-word" role="status" data-failed={error !== null}>
-        {word ?? (!talking && engine === "deepgram" ? BACKUP_ENGINE_NOTICE : null)}
+        {word ?? (forgetful ? NOT_KEPT : !talking && engine === "deepgram" ? BACKUP_ENGINE_NOTICE : null)}
       </p>
       {talking ? (
         <button type="button" className="stage-end" onClick={() => void toggleConversation()}>

@@ -7,7 +7,7 @@ const artist = () => ({ play: vi.fn<Artist["play"]>(), stop: vi.fn<Artist["stop"
 test("with nobody on the stage there is nobody to ask", () => {
   const show = new Show();
   expect(show.play("dance")).toBe(false);
-  expect(show.read()).toEqual({ ready: false, next: null, playing: null, last: null });
+  expect(show.read()).toEqual({ ready: false, next: null, playing: null });
 });
 
 test("a trick is awaited, on, and over", () => {
@@ -19,8 +19,8 @@ test("a trick is awaited, on, and over", () => {
   expect(show.read()).toMatchObject({ next: "bow", playing: null });
   show.began("bow");
   expect(show.read()).toMatchObject({ next: null, playing: "bow" });
-  show.ended("bow", "finished");
-  expect(show.read()).toMatchObject({ playing: null, last: { trick: "bow", outcome: "finished" } });
+  show.ended("bow");
+  expect(show.read()).toMatchObject({ next: null, playing: null });
 });
 
 test("another one called over it is awaited until the first gives way", () => {
@@ -30,9 +30,10 @@ test("another one called over it is awaited until the first gives way", () => {
   show.began("dance");
   show.play("wave");
   expect(show.read()).toMatchObject({ next: "wave", playing: "dance" });
-  show.ended("dance", "interrupted");
+  show.ended("dance");
+  expect(show.read()).toMatchObject({ next: "wave", playing: null });
   show.began("wave");
-  expect(show.read()).toMatchObject({ next: null, playing: "wave", last: { trick: "dance", outcome: "interrupted" } });
+  expect(show.read()).toMatchObject({ next: null, playing: "wave" });
 });
 
 test("one that will not begin is not awaited any more", () => {
@@ -40,7 +41,7 @@ test("one that will not begin is not awaited any more", () => {
   show.enter(artist());
   show.play("dance");
   show.dropped();
-  expect(show.read()).toMatchObject({ next: null, playing: null, last: null });
+  expect(show.read()).toMatchObject({ next: null, playing: null });
 });
 
 test("left to choose, he does not do the same one twice in a row", () => {
@@ -61,12 +62,14 @@ test("an artist who leaves takes the trick along, and his late word counts for n
   show.play("dance");
   show.began("dance");
   exit();
-  expect(show.read()).toEqual({ ready: false, next: null, playing: null, last: { trick: "dance", outcome: "interrupted" } });
+  expect(show.read()).toEqual({ ready: false, next: null, playing: null });
   const portrait = artist();
   show.enter(portrait);
+  show.play("wave");
+  show.began("wave");
   exit();
-  show.ended("dance", "finished");
-  expect(show.read()).toMatchObject({ ready: true, last: { outcome: "interrupted" } });
+  show.ended("dance");
+  expect(show.read()).toMatchObject({ ready: true, playing: "wave" });
 });
 
 test("watchers hear of every change until they stop watching", () => {
