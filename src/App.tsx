@@ -11,7 +11,7 @@ import { Recorder, fixtureFilename, toFixtureJson } from "./lib/recorder";
 import { Waterfall } from "./scene/Waterfall";
 import { StageBreakdown } from "./scene/StageBreakdown";
 import { Transcript } from "./scene/Transcript";
-import { Mouth } from "./scene/Mouth";
+import { Character } from "./character/Character";
 import "./scene/tokens.css";
 
 /**
@@ -303,7 +303,11 @@ export function App() {
               <Waterfall bus={bus} />
               <Transcript bus={bus} />
             </div>
-            <Mouth source={mouthSource} />
+            <Character
+              source={mouthSource}
+              bus={bus}
+              status={error ? "failed" : talking ? "live" : "off"}
+            />
           </div>
 
           <StageBreakdown metrics={metrics} />

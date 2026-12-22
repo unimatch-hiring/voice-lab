@@ -101,3 +101,19 @@
   color: var(--rack-dim);
   text-wrap: pretty;
 }
+
+.bench-pair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--gap);
+}
+
+.bench-pair .hint { margin: 8px 0 0; }
+
+.bench-state {
+  font: 13px/1 var(--sans);
+  letter-spacing: normal;
+  text-transform: none;
+  padding: 11px 14px;
+  color: var(--rack-ink);
+}
