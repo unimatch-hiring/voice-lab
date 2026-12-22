@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { EventBus } from "../lib/events";
 import { Mouth, type MouthSource } from "../scene/Mouth";
 import type { Status } from "./mood";
-import type { Outcome, Show } from "./show";
+import type { Show } from "./show";
 import type { Stage } from "./stage";
 import "./character.css";
 
@@ -123,16 +123,16 @@ export function Character({
       play(trick) {
         stop();
         const nod = portrait.current!.animate(NOD, { duration: NOD_MS, easing: "ease-in-out" });
-        const over = (outcome: Outcome) => {
+        const over = () => {
           stop = () => {};
-          show.ended(trick, outcome);
+          show.ended(trick);
         };
         stop = () => {
           nod.onfinish = null;
           nod.cancel();
-          over("interrupted");
+          over();
         };
-        nod.onfinish = () => over("finished");
+        nod.onfinish = over;
         show.began(trick);
       },
       stop: () => stop(),

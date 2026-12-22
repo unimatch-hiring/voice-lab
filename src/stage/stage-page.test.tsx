@@ -119,6 +119,50 @@ test("in a conversation the controls step aside until something is touched, befo
   expect(idle()).toBe("false");
 });
 
+test("the finger that brings the controls back presses nothing, the next one does", async () => {
+  await talk();
+  vi.useFakeTimers();
+  fireEvent.pointerMove(window);
+  const tap = (type: string) => {
+    const target = button("End conversation");
+    // As a browser does it: the finger goes down, the page wakes up, and then the click finds the button.
+    fireEvent(target, new PointerEvent("pointerdown", { bubbles: true, pointerType: type }));
+    fireEvent.click(target);
+  };
+  act(() => void vi.advanceTimersByTime(IDLE_MS));
+  tap("touch");
+  await act(async () => {});
+  expect(document.querySelector(".stage-page")!.getAttribute("data-idle")).toBe("false");
+  expect(button("End conversation")).toBeTruthy();
+  tap("touch");
+  await act(async () => {});
+  expect(button("Start conversation")).toBeTruthy();
+});
+
+test.each([["a key", () => fireEvent.keyDown(window, { key: "Enter" })], ["the mouse", () => fireEvent.pointerMove(window)]])(
+  "%s wakes the controls and works at once",
+  async (_, wake) => {
+    await talk();
+    vi.useFakeTimers();
+    fireEvent.pointerMove(window);
+    act(() => void vi.advanceTimersByTime(IDLE_MS));
+    wake();
+    fireEvent.click(button("End conversation"));
+    await act(async () => {});
+    expect(button("Start conversation")).toBeTruthy();
+  },
+);
+
+test("a browser that stores nothing still talks, and says that the key will not be kept", async () => {
+  saveToken.mockRejectedValueOnce(new Error("no IndexedDB here"));
+  render(<StagePage />);
+  fireEvent.change(await screen.findByLabelText("Access token"), { target: { value: "vibe_test" } });
+  fireEvent.click(button("Start conversation"));
+  await screen.findByRole("button", { name: "End conversation" });
+  expect(start).toHaveBeenCalledTimes(1);
+  expect(screen.getByRole("status").textContent).toMatch(/does not let the page save the token/i);
+});
+
 test("the screen is kept on for the conversation only", async () => {
   await talk();
   expect(request).toHaveBeenCalledExactlyOnceWith("screen");

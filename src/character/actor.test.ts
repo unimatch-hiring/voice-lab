@@ -146,7 +146,7 @@ test("the visitor speaking up stops a dance", () => {
   expect(left.t).toBeLessThan(2.4);
 });
 
-test("what they were already saying when it began does not", () => {
+test("a card pressed while they speak plays to the end", () => {
   const { frames } = perform("dance", 3, (t) => (t < 1 ? "hearing" : "thinking"));
   expect(frames.at(-1)!.trick).toBe("dance");
 });
@@ -169,7 +169,7 @@ test("he reports what becomes of every trick", () => {
   const log: string[] = [];
   const actor = new Actor(seeded(7), false, {
     began: (trick) => log.push(`began ${trick}`),
-    ended: (trick, outcome) => log.push(`${outcome} ${trick}`),
+    ended: (trick) => log.push(`ended ${trick}`),
     dropped: () => log.push("dropped"),
   });
   run(actor, 0.5);
@@ -182,7 +182,7 @@ test("he reports what becomes of every trick", () => {
   run(actor, 0.2);
   expect(log.at(-1), "in the air he cannot stop yet").toBe("dropped");
   run(actor, 3);
-  expect(log).toEqual(["began bow", "finished bow", "began backflip", "dropped", "interrupted backflip"]);
+  expect(log).toEqual(["began bow", "ended bow", "began backflip", "dropped", "ended backflip"]);
 });
 
 test("with the window to himself he stays whole while he talks", () => {
