@@ -22,9 +22,9 @@ test("a hopeless one stops, but only after the simplest drawing failed too", () 
   expect(feed(pace, 60, 60)).toEqual(["lower", "lower", "stop"]);
 });
 
-test("software rendering is found out in seconds, not after a full minute of frames", () => {
+test("software rendering is given up on after a few frames, without trying lower quality", () => {
   const pace = new Pace(0);
-  expect(feed(pace, 500, 12)).toEqual(["lower", "lower", "stop"]);
+  expect(feed(pace, 500, 3)).toEqual(["stop"]);
 });
 
 test("waking up from the background is not slowness", () => {

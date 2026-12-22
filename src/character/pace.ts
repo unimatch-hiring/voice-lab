@@ -14,10 +14,12 @@ export const QUALITIES: readonly Quality[] = [
 const SLOW_MS = 24;
 /** Past this even the simplest drawing is worse than a still portrait. */
 const HOPELESS_MS = 45;
+/** Nothing short of a missing graphics card: no lower quality will save it, so none is tried. */
+const NO_GPU_MS = 150;
 /** A verdict takes this long to reach, or one busy moment would decide it… */
 const SAMPLE_MS = 1000;
 /** …and this many frames, so a single stall is not a verdict either. */
-const SAMPLE_FRAMES = 4;
+const SAMPLE_FRAMES = 3;
 /** A gap this long is a sleeping tab, not a slow one. */
 const ASLEEP_MS = 1500;
 
@@ -45,6 +47,7 @@ export class Pace {
     const mean = this.spent / this.frames;
     this.fps = 1000 / mean;
     this.frames = this.spent = 0;
+    if (mean > NO_GPU_MS) return "stop";
     if (mean <= SLOW_MS) return "keep";
     if (this.level < QUALITIES.length - 1) {
       this.level += 1;
