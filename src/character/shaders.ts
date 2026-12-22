@@ -7,8 +7,8 @@
 /** Camera of the portrait this character replaces, so both sit in the frame alike. */
 export const CAMERA_Z = 9;
 export const EYE_LEVEL = -0.04;
-export const EYE = [0.312, 0.385, 0.492] as const;
-export const EYE_RADIUS = 0.16;
+export const EYE = [0.308, 0.388, 0.5] as const;
+export const EYE_RADIUS = 0.135;
 
 const n = (v: number) => v.toFixed(4);
 
@@ -27,7 +27,7 @@ uniform float uAspect, uZoom, uLift;
 const vec3 NECK = vec3(0.0, -0.28, -0.12);
 const vec3 HINGE = vec3(0.0, 0.02, 0.14);
 
-float mouthLine(float ax) { return -0.185 + 0.55 * ax * ax; }
+float mouthLine(float ax) { return -0.172 + 0.55 * ax * ax; }
 float blob(vec3 p, vec3 c, float r) { vec3 d = (p - c) / r; return exp(-dot(d, d)); }
 
 /**
@@ -38,7 +38,7 @@ float blob(vec3 p, vec3 c, float r) { vec3 d = (p - c) / r; return exp(-dot(d, d
 float jawShare(vec3 p) {
   float ax = abs(p.x);
   float below = mouthLine(min(ax, 0.3)) - p.y;
-  float cut = smoothstep(0.172, 0.050, ax) * smoothstep(0.52, 0.66, p.z);
+  float cut = smoothstep(0.220, 0.070, ax) * smoothstep(0.48, 0.62, p.z);
   float share = mix(smoothstep(-0.17, 0.17, below), step(0.0, below), cut);
   return share * smoothstep(0.10, 0.52, p.z) * smoothstep(0.62, 0.40, ax) * smoothstep(-0.62, -0.36, p.y);
 }
@@ -48,12 +48,12 @@ vec3 face(vec3 p) {
   vec3 q = p;
   float jaw = jawShare(p);
   float line = p.y - mouthLine(min(ax, 0.3));
-  float lips = exp(-line * line / 0.006) * smoothstep(0.42, 0.20, ax) * smoothstep(0.55, 0.75, p.z);
+  float lips = exp(-line * line / 0.006) * smoothstep(0.42, 0.20, ax) * smoothstep(0.50, 0.70, p.z);
 
   // at rest the lips meet: the sculpt has a gap there to be cut along
-  q.y += (line < 0.0 ? 0.0135 : -0.0095) * exp(-line * line / 0.003) * smoothstep(0.55, 0.75, p.z) * smoothstep(0.190, 0.176, ax) * (1.0 - uMouth.x);
+  q.y += (line < 0.0 ? 0.0135 : -0.0095) * exp(-line * line / 0.003) * smoothstep(0.50, 0.70, p.z) * smoothstep(0.240, 0.222, ax) * (1.0 - uMouth.x);
   float smile = side < 0.0 ? uSmile.x : uSmile.y;
-  float corner = blob(p, vec3(side * 0.205, -0.16, 0.83), 0.135);
+  float corner = blob(p, vec3(side * 0.250, -0.145, 0.78), 0.135);
   q.x += side * corner * (0.050 * uMouth.z + 0.028 * smile - 0.070 * uMouth.y);
   q.y += corner * (0.095 * smile - 0.012 * uMouth.z);
   q.z += corner * (0.045 * uMouth.y - 0.025 * smile);
@@ -84,11 +84,14 @@ vec3 face(vec3 p) {
   q = HINGE + vec3(r.x, c * r.y - s * r.z, s * r.y + c * r.z);
   q.x -= p.x * 0.10 * uMouth.x * jaw;
 
-  float ear = smoothstep(0.64, 1.02, p.y + 0.35 * (ax - 0.55)) * smoothstep(0.32, 0.60, ax);
+  // only what stands clear of the skull turns, the scalp under it stays round
+  float clear = length((vec3(ax, p.y, p.z) - vec3(0.0, 0.44, -0.08)) / vec3(0.77, 0.55, 0.70)) - 1.0;
+  float ear = smoothstep(0.10, 0.40, clear) * smoothstep(0.62, 0.74, p.y) * smoothstep(0.30, 0.44, ax);
   if (ear > 0.0) {
     vec2 set = (side < 0.0 ? uEar.xy : uEar.zw) * ear;
-    vec3 root = vec3(side * 0.58, 0.72, -0.08);
-    vec3 e = q - root;
+    vec3 root = vec3(side * 0.55, 0.78, -0.08);
+    // a flattened ear also slides down the side of the head
+    vec3 e = q - root - vec3(-side * 0.02, 0.09, 0.03) * max(set.y, 0.0);
     float a = side * set.x, ca = cos(a), sa = sin(a);
     e.xz = vec2(ca * e.x + sa * e.z, -sa * e.x + ca * e.z);
     float f = -side * set.y * 0.75, cf = cos(f), sf = sin(f);
@@ -140,22 +143,22 @@ const COAT = /* glsl */ `
 uniform sampler2D uFurMap;
 vec3 coat(vec3 p, vec2 at) {
   vec3 c = texture(uFurMap, at).rgb;
-  c *= mix(0.62, 1.12, smoothstep(0.02, 0.42, dot(c, vec3(0.33))));
+  c *= mix(0.50, 1.80, smoothstep(0.09, 0.42, dot(c, vec3(0.33))));
   // the throat is dark, whatever pale chin the portrait has in front of it
-  float throat = smoothstep(-0.24, -0.40, p.y) * smoothstep(0.66, 0.50, p.z);
-  c = mix(c, vec3(0.034, 0.024, 0.021), throat * 0.9);
-  float lip = abs(p.y - (-0.185 + 0.55 * p.x * p.x)) + 0.5 * smoothstep(0.150, 0.205, abs(p.x)) + step(p.z, 0.6);
+  float throat = smoothstep(-0.22, -0.38, p.y) * smoothstep(0.60, 0.44, p.z) * smoothstep(0.62, 0.48, abs(p.x));
+  c = mix(c, vec3(0.017, 0.012, 0.011), throat * 0.94);
+  float lip = abs(p.y - (-0.172 + 0.55 * p.x * p.x)) + 0.5 * smoothstep(0.195, 0.250, abs(p.x)) + step(p.z, 0.55);
   return c * mix(0.07, 1.0, smoothstep(0.016, 0.042, lip));
 }
 `;
 
 const LIGHT = /* glsl */ `
 uniform float uGlow;
-const vec3 KEY = vec3(-0.4131, 0.5681, 0.7118);
+const vec3 KEY = vec3(-0.2700, 0.4900, 0.8288);
 const vec3 KEY_COLOR = vec3(1.00, 0.93, 0.85);
 const vec3 RIM_L = vec3(-0.7970, 0.4210, -0.4330);
 const vec3 RIM_R = vec3(0.7900, 0.3700, -0.4890);
-const vec3 RIM_COLOR = vec3(0.62, 0.83, 1.00);
+const vec3 RIM_COLOR = vec3(0.80, 0.91, 1.00);
 const vec3 GLOW = vec3(0.25, 0.85, 1.00);
 
 vec3 sky(vec3 d) {
@@ -230,9 +233,9 @@ void main() {
   if (uPart < 0.5) {
     base = coat(vRest, portrait(vRest));
     base *= mix(0.55, 0.95, smoothstep(0.06, 0.0, vFur.x));
-    if (vInside > 0.5) { base = vec3(0.10, 0.018, 0.018) * smoothstep(0.02, 0.30, uOpen) * smoothstep(0.165, 0.100, abs(vRest.x)); ao *= mix(0.25, 1.0, smoothstep(0.45, 0.95, vRest.z)); gloss = 0.10; }
-    float lip = abs(vRest.y - (-0.185 + 0.55 * vRest.x * vRest.x));
-    float onLip = smoothstep(0.030, 0.008, lip) * smoothstep(0.205, 0.165, abs(vRest.x)) * step(0.7, vRest.z);
+    if (vInside > 0.5) { base = vec3(0.10, 0.018, 0.018) * smoothstep(0.02, 0.30, uOpen) * smoothstep(0.210, 0.130, abs(vRest.x)); ao *= mix(0.25, 1.0, smoothstep(0.45, 0.95, vRest.z)); gloss = 0.10; }
+    float lip = abs(vRest.y - (-0.172 + 0.55 * vRest.x * vRest.x));
+    float onLip = smoothstep(0.030, 0.008, lip) * smoothstep(0.250, 0.205, abs(vRest.x)) * step(0.64, vRest.z);
     base = mix(base, vec3(0.020, 0.012, 0.012), onLip * 0.92); gloss = max(gloss, onLip * 0.16);
   } else if (uPart < 1.5) {
     float grain = noise(vRest.xy * 190.0) * 0.6 + noise(vRest.xy * 90.0 + 7.0) * 0.4;
@@ -271,6 +274,8 @@ void main() {
   vec3 p = aRoot * uRange, m = aNormal.xyz;
   float len = aFur.x * 0.255 * (0.62 + 0.62 * aRand.x);
   float fluff = smoothstep(0.03, 0.16, aFur.x * 0.255);
+  // the ruff hangs in locks, not in an even brush
+  len *= 1.0 + 0.32 * smoothstep(0.13, 0.24, aFur.x * 0.255) * sin(p.y * 41.0 + 4.0 * sin(p.x * 13.0 + p.z * 9.0));
   vec3 across = cross(m, aFlow.xyz);
   // tufts: neighbours lean the same way
   float tuft = sin(p.x * 31.0 + p.y * 17.0) * 0.5 + sin(p.y * 37.0 - p.z * 23.0) * 0.5;
@@ -290,7 +295,9 @@ void main() {
   float width = uWidth * (0.75 + 0.5 * aRand.w) * (1.0 - 0.85 * along * along) * mix(0.75, 1.15, fluff);
   q += sideways * edge * width;
 
-  vec3 base = coat(p, portrait(p));
+  // a long hair ends where the portrait shows another colour: that is how the ruff gets its pale fringe
+  vec3 end = p + (rise * 0.4 + fall * 0.6) * len;
+  vec3 base = mix(coat(p, portrait(p)), coat(p, portrait(end)), along * along * fluff * 0.85);
   float grey = dot(base, vec3(0.3, 0.6, 0.1));
   base *= mix(0.72, 1.36, aRand.w * aRand.w + 0.15 * tuft);
   // guard hairs: here and there a dark or a pale one
@@ -299,6 +306,10 @@ void main() {
   vColor = base; vTangent = tangent; vNormal = normalize(pose(p + m * e) - root); vPos = q; vAlong = along; vAo = aFur.y;
   // the cheeks stand between the lamps behind and the muzzle
   vRim = 1.0 - 0.88 * smoothstep(0.58, 0.34, abs(p.x)) * smoothstep(0.34, 0.06, p.y);
+  vRim *= mix(0.55, 1.0, fluff);
+  // skin stretched by a folded ear turns to the lamps behind, the hair lying on it does not
+  float fold = max(p.x < 0.0 ? uEar.y : uEar.w, 0.0);
+  vRim *= 1.0 - min(fold * 1.6, 0.92) * smoothstep(0.62, 0.80, p.y) * smoothstep(0.74, 0.56, abs(p.x)) * smoothstep(0.22, 0.36, abs(p.x));
   gl_Position = lens(q);
 }`;
 
@@ -316,9 +327,9 @@ void main() {
   vec3 c = vColor * (sky(nn) * 0.95 * ao + KEY_COLOR * 1.30 * lit * mix(0.55, 1.0, across) * ao);
   c += KEY_COLOR * (0.010 + vColor * 0.62) * strand(normalize(t + nn * 0.12), KEY, v, 34.0) * lit * ao * vAlong;
   // light from behind shines through the tips: this is what separates fur from the backdrop
-  float thin = pow(1.0 - max(dot(nn, v), 0.0), 2.2) * vAlong;
+  float thin = pow(1.0 - max(dot(nn, v), 0.0), 3.4) * vAlong;
   float left = max(dot(nn, RIM_L) + 0.30, 0.0), right = max(dot(nn, RIM_R) + 0.30, 0.0);
-  c += RIM_COLOR * (vColor * 2.2 + 0.20) * thin * (left * left + right * right) * 2.6 * vRim;
+  c += RIM_COLOR * (vColor * 2.2 + 0.20) * thin * (left * left + right * right) * 7.5 * vRim;
   // the collar lights the throat
   float near = smoothstep(-0.12, -0.66, vPos.y) * smoothstep(0.15, 0.62, abs(vPos.x));
   c += GLOW * near * uGlow * (vColor * 1.6 + 0.012);
@@ -360,12 +371,12 @@ void main() {
   float pupil = mix(0.18, 0.42, uLook.z);
   float fibre = noise(vec2(angle * 9.0 + 20.0, r * 5.0)) * 0.6 + noise(vec2(angle * 26.0 + 60.0, r * 9.0)) * 0.4;
   float t = clamp((r - pupil) / (rim - pupil), 0.0, 1.0);
-  vec3 iriscolor = mix(vec3(0.215, 0.058, 0.026), vec3(0.090, 0.016, 0.012), smoothstep(0.05, 0.85, t));
+  vec3 iriscolor = mix(vec3(0.105, 0.026, 0.019), vec3(0.040, 0.009, 0.009), smoothstep(0.05, 0.85, t));
   iriscolor *= 0.62 + 0.85 * fibre;
   iriscolor *= 0.70 + 0.95 * smoothstep(0.35, -0.55, dot(normalize(iris + 1e-4), vec2(-0.35, 0.93))) ;
   iriscolor *= smoothstep(1.02, 0.80, t);
   float soft = 0.02 + fwidth(r);
-  vec3 white = vec3(0.15, 0.105, 0.095) * (1.0 - 0.45 * smoothstep(0.75, 1.0, length(d.xy)));
+  vec3 white = vec3(0.085, 0.060, 0.056) * (1.0 - 0.45 * smoothstep(0.75, 1.0, length(d.xy)));
   vec3 base = mix(iriscolor, white, smoothstep(rim - soft, rim + soft, r));
   base = mix(vec3(0.004), base, smoothstep(pupil - soft, pupil + soft, r));
   // the upper lid shades what is under it
@@ -415,17 +426,17 @@ void main() {
 }`;
 
 /** Short fur on the lids, so that a shut eye is a shut eye and not a button. */
-export const LASH_VERT = VERT + LID + /* glsl */ `
+export const LASH_VERT = VERT + COAT + LID + /* glsl */ `
 layout(location = 0) in vec4 aSeed;
-uniform float uWidth; uniform vec3 uLidColor;
+uniform float uWidth;
 out vec3 vColor, vTangent, vNormal, vPos; out float vAlong, vAo, vRim;
 void main() {
   float along = float(gl_VertexID >> 1) / 4.0;
   float edge = gl_VertexID == 8 ? 0.0 : (gl_VertexID % 2 == 0 ? -1.0 : 1.0);
-  vec2 at = vec2(aSeed.x * 2.0 - 1.0, 0.25 + 0.73 * aSeed.y);
+  vec2 at = vec2(aSeed.x * 2.1 - 1.05, 0.10 + 0.88 * aSeed.y);
   vec3 p = lid(at), out_ = normalize(p);
   vec3 down = normalize(lid(at + vec2((aSeed.x - 0.5) * 0.25 + (aSeed.z - 0.5) * 0.2, 0.05)) - p);
-  float len = 0.030 + 0.022 * aSeed.w;
+  float len = 0.050 + 0.035 * aSeed.w;
   // the last row leans out over the eye: lashes
   float lash = smoothstep(0.90, 0.97, at.y) * uUpper;
   vec3 t = normalize(down * mix(1.0, 0.5, lash) + out_ * mix(0.30, 0.9, lash));
@@ -435,7 +446,8 @@ void main() {
   // lit like the brow around it, not like the ball underneath
   vNormal = uHead * uFrame * normalize(out_ + vec3(0.0, 0.1, 1.2));
   vPos += normalize(cross(vTangent, vec3(0.0, 0.0, 1.0))) * edge * uWidth * (1.0 - 0.8 * along);
-  vColor = uLidColor * mix(0.9, 2.4, aSeed.z * aSeed.z) * mix(0.5, 1.1, along) * mix(1.0, 0.25, lash);
+  vec3 rest = uCentre + uFrame * p;
+  vColor = coat(rest, portrait(rest)) * mix(0.42, 0.95, aSeed.z * aSeed.z) * mix(0.5, 1.15, along) * mix(1.0, 0.25, lash);
   vAlong = along * 0.5; vAo = 0.85; vRim = 0.2;
   gl_Position = lens(vPos);
 }`;
@@ -447,7 +459,7 @@ uniform vec3 uLidColor;
 void main() {
   vec3 nn = normalize(vNormal), v = normalize(vec3(0.0, ${n(EYE_LEVEL)}, ${n(CAMERA_Z)}) - vPos);
   float hair = noise(vec2(vGrid.x * 60.0 + vGrid.y * 5.0, vGrid.y * 7.0));
-  vec3 base = uLidColor * (0.55 + 0.95 * hair);
+  vec3 base = uLidColor * (0.7 + 0.5 * hair);
   float edge = smoothstep(0.86, 0.97, vGrid.y);
   base = mix(base, vec3(0.012, 0.008, 0.008), edge);
   float lit = max((dot(nn, KEY) + 0.3) / 1.3, 0.0);
@@ -499,7 +511,7 @@ void main() {
   vec3 nn = normalize(vNormal), v = normalize(vec3(0.0, ${n(EYE_LEVEL)}, ${n(CAMERA_Z)}) - vPos);
   if (uLamp > 0.5) { color = vec4(mix(vec3(0.30, 0.86, 0.97), vec3(0.92, 1.0, 1.0), clamp(uGlow * 0.55, 0.0, 1.0)) * min(0.55 + 0.45 * uGlow, 1.0), 1.0); return; }
   // the light is baked; only what slides along the outline as the body turns is live
-  float edge = pow(1.0 - max(dot(nn, v), 0.0), 3.0);
+  float edge = pow(1.0 - max(dot(nn, v), 0.0), 3.0) * smoothstep(0.95, 1.25, abs(vPos.x));
   vec3 c = texture(uSuitMap, vUv).rgb * (1.0 + 0.5 * edge);
   c += RIM_COLOR * edge * 0.9 * (max(dot(nn, RIM_L), 0.0) + max(dot(nn, RIM_R), 0.0));
   c = clamp(c, 0.0, 1.0);
@@ -533,8 +545,9 @@ void main() {
 
 export const BACKDROP_FRAG = FRAG + /* glsl */ `
 in vec2 vAt;
+const vec3 BACK = vec3(0.150, 0.175, 0.202), EDGE = vec3(0.045, 0.052, 0.062);
 void main() {
   float d = length((vAt - vec2(0.0, 0.10)) * vec2(0.92, 1.0));
-  vec3 c = mix(vec3(0.118, 0.143, 0.176), vec3(0.036, 0.044, 0.058), smoothstep(0.05, 1.25, d));
+  vec3 c = mix(BACK, EDGE, smoothstep(0.05, 1.25, d));
   color = vec4(c + (hash(gl_FragCoord.xy) - 0.5) / 255.0 + uGlow * 0.0, 1.0);
 }`;

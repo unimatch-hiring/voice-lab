@@ -147,9 +147,9 @@ export function growWhiskers(): Float32Array {
     for (let i = 0; i < 11; i++) {
       const row = i % 3;
       const back = Math.floor(i / 3) / 3;
-      const x = 0.155 + 0.065 * back + 0.02 * next();
+      const x = 0.185 + 0.065 * back + 0.02 * next();
       const y = -0.03 - 0.045 * row + 0.015 * next();
-      const z = 1.03 - 0.20 * back - 0.55 * (x - 0.13);
+      const z = 0.985 - 0.20 * back - 0.55 * (x - 0.16);
       const rise = 0.22 - 0.27 * row + 0.18 * (next() - 0.5);
       const d = [side * 1, rise, 0.10 - 0.35 * back + 0.2 * (next() - 0.5)];
       const l = Math.hypot(...d);

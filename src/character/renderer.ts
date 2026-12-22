@@ -7,8 +7,8 @@ import * as glsl from "./shaders";
 export const HAIRS = 64_000;
 
 /** Closer than the portrait was: the face is what moves, and the page shows it small. */
-const ZOOM = 1.1;
-const LIFT = -0.025;
+const ZOOM = 1.05;
+const LIFT = -0.012;
 const EYE_GRID = 24;
 const LID_HAIRS = 700;
 const LID_ACROSS = 24;
@@ -249,7 +249,7 @@ export function createRenderer(canvas: HTMLCanvasElement, model: Model): Rendere
 
     for (const side of [-1, 1]) {
       const open = side < 0 ? pose.lidL : pose.lidR;
-      const frame = rotation(side * 0.09, -0.02, side * 0.12);
+      const frame = rotation(side * 0.09, -0.02, side * -0.10);
       const lids: [number, number] = [-0.16 + 0.70 * open, -0.16 - (0.46 - 0.30 * pose.squint) * Math.min(open, 1)];
       const place = (u: Uniforms) => {
         gl.uniform3f(u.uCentre, side * glsl.EYE[0], glsl.EYE[1], glsl.EYE[2]);
@@ -270,7 +270,6 @@ export function createRenderer(canvas: HTMLCanvasElement, model: Model): Rendere
       }
       at = use(programs.lash);
       place(at);
-      gl.uniform3f(at.uLidColor, 0.021, 0.014, 0.012);
       gl.uniform1f(at.uWidth, Math.max(0.0042, 1.15 / size));
       gl.bindVertexArray(lashes);
       for (const upper of [0, 1]) {
