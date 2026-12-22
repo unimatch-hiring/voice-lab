@@ -150,7 +150,7 @@ export function LipSyncBench() {
   };
 
   return (
-    <main className="shell">
+    <main className="shell shell-stage">
       <header className="masthead">
         <h1>lip-sync bench</h1>
         <p>

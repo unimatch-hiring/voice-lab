@@ -40,7 +40,7 @@ export class MoodReader {
   private open = new Set<StageName>();
   private hasDetector = false;
   private voiceAt = -Infinity;
-  private askedAt: number | null = null;
+  private waitingSince: number | null = null;
   private playbackEndedAt = -Infinity;
 
   constructor(bus: EventBus) {
@@ -59,8 +59,8 @@ export class MoodReader {
     if (status === "off") return "resting";
     if (this.open.has("playback")) return "speaking";
     if (this.open.has("vad") || now - this.voiceAt < VOICE_HOLD_MS) return "hearing";
-    if (this.askedAt !== null) {
-      const waited = now - this.askedAt;
+    if (this.waitingSince !== null) {
+      const waited = now - this.waitingSince;
       if (waited >= THINK_AFTER_MS && waited < THINK_AT_MOST_MS) return "thinking";
     }
     return "listening";
@@ -75,10 +75,10 @@ export class MoodReader {
         break;
       case "turn-start":
         // The floor is open again, so whatever was asked before is answered or dropped.
-        this.askedAt = null;
+        this.waitingSince = null;
         break;
       case "stt-result":
-        this.askedAt = performance.now();
+        this.waitingSince = performance.now();
         this.voiceAt = -Infinity;
         break;
       case "stage-start":
@@ -88,9 +88,9 @@ export class MoodReader {
         } else if (e.stage === "stt" && e.at - this.playbackEndedAt < BARGE_IN_MS) {
           this.interrupted(e.at);
         } else if (e.stage === "llm") {
-          this.askedAt ??= e.at;
+          this.waitingSince ??= e.at;
         } else if (e.stage === "playback") {
-          this.askedAt = null;
+          this.waitingSince = null;
         }
         break;
       case "stage-end":

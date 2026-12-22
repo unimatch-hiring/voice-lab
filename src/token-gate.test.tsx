@@ -1,6 +1,7 @@
 import { describe, expect, test, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, waitFor, cleanup, fireEvent } from "@testing-library/react";
-import { App, startFailureMessage } from "./App";
+import { App } from "./App";
+import { startFailureMessage } from "./lib/useConversation";
 import { WorkerError } from "./lib/transport";
 
 // jsdom has no IndexedDB, so the store is faked.

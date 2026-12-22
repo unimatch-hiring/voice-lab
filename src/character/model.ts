@@ -1,6 +1,8 @@
 import geometryUrl from "./assets/raccoon.bin?url";
 import furUrl from "./assets/fur.webp?url";
 import suitUrl from "./assets/suit.webp?url";
+import bumpUrl from "./assets/suit-normal.webp?url";
+import glossUrl from "./assets/suit-gloss.webp?url";
 
 /** One mesh inside the packed file: counts and byte offsets. */
 export interface Part {
@@ -10,10 +12,22 @@ export interface Part {
   index: number;
 }
 
-export type PartName = "head" | "nose" | "tongue" | "upper" | "lower" | "suit" | "lights";
+export type HeadPart = "head" | "nose" | "tongue" | "upper" | "lower";
+/** Limbs are packed once, for the right side. */
+export type BodyPart = "torso" | "arm" | "hand" | "leg" | "boot" | "torsoLights" | "armLights";
+export type PartName = HeadPart | BodyPart;
+export const BODY_PARTS: readonly PartName[] = ["torso", "arm", "hand", "leg", "boot", "torsoLights", "armLights"];
 
-/** A lamp on the suit: centre, half width, half height, angle, strength. */
-export type Glow = readonly [number, number, number, number, number, number, number];
+type Triple = readonly [number, number, number];
+/** The halo of a lamp on the suit; on a `limb` there is one on either side. */
+export interface Glow {
+  limb: boolean;
+  bone: number;
+  at: Triple;
+  facing: Triple;
+  axis: Triple;
+  half: readonly [number, number];
+}
 
 export interface Model {
   /** Positions are stored as shares of this many units. */
@@ -22,7 +36,10 @@ export interface Model {
   glows: readonly Glow[];
   buffers: ArrayBuffer;
   fur: ImageBitmap;
+  /** Colour, bend of the normal, and roughness with metal and occlusion. */
   suit: ImageBitmap;
+  bump: ImageBitmap;
+  gloss: ImageBitmap;
 }
 
 export const VERTEX_BYTES = 16;
@@ -53,12 +70,14 @@ export async function loadModel(signal: AbortSignal): Promise<Model> {
     const plain = response.body!.pipeThrough(new DecompressionStream("gzip"));
     return unpack(await new Response(plain).arrayBuffer());
   };
-  const [mesh, fur, suit] = await Promise.all([
+  const [mesh, fur, suit, bump, gloss] = await Promise.all([
     geometry(),
     picture(furUrl, signal),
     picture(suitUrl, signal),
+    picture(bumpUrl, signal),
+    picture(glossUrl, signal),
   ]);
-  return { ...mesh, fur, suit };
+  return { ...mesh, fur, suit, bump, gloss };
 }
 
 /** Small seeded generator: the coat has to be the same coat on every visit. */
@@ -92,11 +111,11 @@ export function growHair(model: Pick<Model, "buffers" | "parts" | "range">, coun
       const e = [0, 1, 2].map((i) => position(b, i) - position(a, i));
       const f = [0, 1, 2].map((i) => position(c, i) - position(a, i));
       const area = Math.hypot(e[1] * f[2] - e[2] * f[1], e[2] * f[0] - e[0] * f[2], e[0] * f[1] - e[1] * f[0]);
-      // Short hair covers less skin, so it has to grow denser; the back is never seen.
+      // Short hair covers less skin, so it has to grow denser; the back is seen for an instant.
       const mean = (length(a) + length(b) + length(c)) / 3;
       const facing = at.getInt8(a * VERTEX_BYTES + 10) / 127;
       const hidden = position(a, 1) < -0.75 ? 0.15 : 1;
-      sum += area * (0.8 + 2.2 * Math.exp(-mean / 32)) * Math.min(1, Math.max(0.12, 0.65 + facing)) * hidden;
+      sum += area * (0.8 + 2.2 * Math.exp(-mean / 32)) * Math.min(1, Math.max(0.30, 0.65 + facing)) * hidden;
     }
     until[t] = sum;
   }
@@ -131,6 +150,16 @@ export function growHair(model: Pick<Model, "buffers" | "parts" | "range">, coun
     for (let k = 0; k < 4; k++) view.setUint8(o + 16 + k, next() * 256);
   }
   return out;
+}
+
+/** Tail hairs: place along and around, then four random shares. */
+export function growTail(count: number): Float32Array {
+  const next = random(11);
+  const out: number[] = [];
+  for (let i = 0; i < count; i++) {
+    out.push(0.02 + 0.975 * next(), next() * Math.PI * 2, next(), next(), next(), next());
+  }
+  return new Float32Array(out);
 }
 
 /** Four random shares per lid hair: across, along, tone, length. */

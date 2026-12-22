@@ -1,0 +1,153 @@
+/* The page is the stage. The colours are those of the drawn backdrop's edge, so that neither
+   the browser's own bars nor a pull past the end shows a border. */
+.on-stage,
+.on-stage body {
+  margin: 0;
+  background: #0b0d10;
+  overflow: hidden;
+  overscroll-behavior: none;
+}
+
+.stage-page {
+  position: fixed;
+  inset: 0;
+  height: 100dvh;
+  color: var(--rack-ink);
+}
+
+.stage-page[data-idle="true"] { cursor: none; }
+
+.stage-page .mouth-frame { height: 100%; gap: 0; }
+.stage-page .mouth-frame figcaption { display: none; }
+
+.stage-page .character {
+  position: absolute;
+  inset: 0;
+  height: auto;
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+}
+
+/* The fallback keeps its own size in the middle: 384 px of picture do not fill a window. */
+.stage-page .character-portrait {
+  position: absolute;
+  inset: 0 0 96px;
+  display: grid;
+  place-items: center;
+}
+
+.stage-page .character-portrait .mouth-frame { height: auto; width: min(384px, 90vw, calc(100dvh - 130px)); align-self: center; }
+
+.stage-controls {
+  position: absolute;
+  inset: auto 0 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  padding: 0 max(16px, env(safe-area-inset-right)) max(20px, calc(env(safe-area-inset-bottom) + 10px)) max(16px, env(safe-area-inset-left));
+  transition: opacity 400ms ease;
+  /* Only what can be pressed takes a press; the rest is the character. */
+  pointer-events: none;
+}
+
+.stage-controls > :not(.stage-word) { pointer-events: auto; }
+
+/* Out of sight it cannot be pressed: on a phone the first touch only brings it back. */
+.stage-page[data-idle="true"] .stage-controls { opacity: 0; }
+.stage-page[data-idle="true"] .stage-controls > * { pointer-events: none; }
+
+.stage-word {
+  margin: 0;
+  max-width: 46ch;
+  font: 14px/1.4 var(--sans);
+  text-align: center;
+  text-wrap: balance;
+  color: var(--rack-ink);
+}
+
+.stage-word:not(:empty) {
+  padding: 8px 14px;
+  border-radius: 8px;
+  background: rgba(11, 13, 16, 0.82);
+}
+
+.stage-word[data-failed="true"] { color: #ff8d84; }
+
+.stage-start {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 8px;
+  max-width: 100%;
+}
+
+.stage-controls input {
+  width: 230px;
+  min-width: 0;
+  /* Under 16 px an iPhone zooms the whole page in on a field. */
+  font: 16px/1 var(--sans);
+  padding: 13px 14px;
+  border-radius: 10px;
+  border: 1px solid #3a4658;
+  background: rgba(15, 20, 27, 0.88);
+  color: var(--rack-ink);
+}
+
+.stage-controls input::placeholder { color: var(--rack-dim); opacity: 1; }
+
+.stage-start button,
+.stage-end,
+.stage-try {
+  appearance: none;
+  flex: none;
+  min-height: 44px;
+  font: 600 15px/1 var(--sans);
+  padding: 0 18px;
+  border-radius: 10px;
+  border: 1px solid #58a6ff;
+  background: #58a6ff;
+  color: #0d1117;
+  cursor: pointer;
+}
+
+.stage-start button:disabled { opacity: 0.45; cursor: default; }
+
+.stage-start .stage-settings,
+.stage-end,
+.stage-try {
+  border-color: #3a4658;
+  background: rgba(15, 20, 27, 0.72);
+  color: var(--rack-ink);
+  font-weight: 500;
+  font-size: 14px;
+  padding: 0 14px;
+}
+
+.stage-try-row {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 6px;
+}
+
+@media (max-width: 520px) and (orientation: portrait) {
+  .stage-start { flex-wrap: wrap; }
+  .stage-start input { flex: 1 1 100%; }
+}
+
+/* A phone on its side: under his boots there is no room, beside him there is plenty. */
+@media (max-height: 520px) and (orientation: landscape) {
+  .stage-controls {
+    inset: auto 0 0 auto;
+    width: calc(50% - 130px);
+    align-items: flex-end;
+  }
+  .stage-word { text-align: right; }
+  .stage-page .trick-cards { grid-auto-flow: row; grid-template-columns: repeat(3, 84px); }
+  .stage-start,
+  .stage-try-row { flex-wrap: wrap; justify-content: flex-end; }
+  .stage-page .character-portrait { inset: 0 30% 0 0; }
+  .stage-page .character-portrait .mouth-frame { width: calc(100dvh - 40px); }
+}

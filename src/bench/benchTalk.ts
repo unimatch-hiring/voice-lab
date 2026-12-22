@@ -88,7 +88,10 @@ export class BenchTalk {
     return this.hearVisitor(take);
   }
 
-  /** Every state in the order a real conversation has them. */
+  /**
+   * A conversation from hello to goodbye. It ends the way a good one does: a failure at the
+   * end of a demo reads as the demo failing, so that state has only its own button.
+   */
   async whole(): Promise<void> {
     this.rest();
     let take = this.take;
@@ -115,7 +118,7 @@ export class BenchTalk {
     if (!(await this.reply())) return;
     take = this.take;
     if (!(await pause(2000))) return;
-    this.fail();
+    this.rest();
   }
 
   private async hearVisitor(take: number): Promise<boolean> {
