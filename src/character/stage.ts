@@ -1,22 +1,35 @@
 import type { EventBus } from "../lib/events";
 import { mouthLevel } from "../lib/mouthLevel";
 import { shapeOf } from "../lib/mouthShape";
+import { Actor } from "./actor";
 import { loadModel } from "./model";
 import { MoodReader, type Mood, type Status } from "./mood";
-import { Pace } from "./pace";
-import { Performer } from "./performer";
+import { Pace, QUALITIES, WINDOW_QUALITIES } from "./pace";
 import { createRenderer } from "./renderer";
+import { Spring } from "./rig/spring";
+import type { Reports } from "./show";
+import type { TrickName } from "./tricks";
 
 export interface StageInputs {
   /** Spectrum of the reply playing right now, or null. The only reader of it on the page. */
   source: () => Uint8Array | null;
   status: () => Status;
   bus: EventBus;
+  /** Told what becomes of the tricks. */
+  reports?: Reports;
+  /** The canvas is the whole window: keep all of him in it, and spend pixels to match. */
+  wholeWindow?: boolean;
+  /** Pixels at the bottom of the canvas that lie under the page's controls; his feet stay above. */
+  covered?: () => number;
 }
 
 export interface Stage {
   readonly mood: Mood;
   readonly fps: number;
+  /** What he is performing right now. */
+  readonly trick: TrickName | null;
+  play(trick: TrickName): void;
+  stop(): void;
   dispose(): void;
 }
 
@@ -29,19 +42,20 @@ const LONGEST_STEP_S = 0.05;
  */
 export async function openStage(
   canvas: HTMLCanvasElement,
-  { source, status, bus }: StageInputs,
+  { source, status, bus, reports, wholeWindow = false, covered = () => 0 }: StageInputs,
   signal: AbortSignal,
   onStop: (reason: string) => void,
 ): Promise<Stage> {
   const model = await loadModel(signal);
   signal.throwIfAborted();
   const renderer = createRenderer(canvas, model);
-  model.fur.close();
-  model.suit.close();
+  for (const picture of [model.fur, model.suit, model.bump, model.gloss]) picture.close();
 
   const moods = new MoodReader(bus);
-  const performer = new Performer();
-  const pace = new Pace(matchMedia("(pointer: coarse)").matches ? 1 : 0);
+  const actor = new Actor(Math.random, wholeWindow, reports);
+  const pace = new Pace(matchMedia("(pointer: coarse)").matches ? 1 : 0, wholeWindow ? WINDOW_QUALITIES : QUALITIES);
+  const share = () => Math.min(covered() / Math.max(canvas.clientHeight, 32), 0.5);
+  const room = new Spring(share(), 5, 1);
   let mood: Mood = "resting";
   let frame = 0;
   let last = performance.now();
@@ -49,9 +63,11 @@ export async function openStage(
   let closed = false;
 
   const fit = () => {
-    renderer.setDetail(pace.quality.hair);
-    const density = Math.min(devicePixelRatio || 1, pace.quality.density);
-    renderer.resize(Math.max(64, Math.round(canvas.clientWidth * density)));
+    const { hair, density, pixels } = pace.quality;
+    const [width, height] = [Math.max(canvas.clientWidth, 32), Math.max(canvas.clientHeight, 32)];
+    const scale = Math.min(devicePixelRatio || 1, density, Math.sqrt(pixels / (width * height)));
+    renderer.setDetail(hair);
+    renderer.resize(Math.round(width * scale), Math.round(height * scale));
   };
 
   const dispose = () => {
@@ -74,14 +90,15 @@ export async function openStage(
   const show = (seconds: number, now: number) => {
     mood = moods.at(now, status());
     const spectrum = source();
-    const pose = performer.update(seconds, {
+    const scene = actor.update(seconds, {
       mood,
       interruptions: moods.interruptions,
       voice: spectrum && mouthLevel(spectrum),
       shape: spectrum ? shapeOf(spectrum) : "MBP",
       heard: moods.heard,
     });
-    if (visible) renderer.draw(pose);
+    const under = room.to(share(), seconds);
+    if (visible) renderer.draw({ ...scene, covered: under });
   };
 
   const tick = () => {
@@ -124,6 +141,11 @@ export async function openStage(
     get fps() {
       return pace.fps;
     },
+    get trick() {
+      return actor.trick;
+    },
+    play: (trick) => actor.play(trick),
+    stop: () => actor.stop(),
     dispose,
   };
 }

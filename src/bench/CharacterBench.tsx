@@ -2,6 +2,8 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Character } from "../character/Character";
 import type { Status } from "../character/mood";
 import type { Stage } from "../character/stage";
+import { Show } from "../character/show";
+import { TrickCards } from "../character/TrickCards";
 import { EventBus } from "../lib/events";
 import { Mouth } from "../scene/Mouth";
 import { BenchTalk, createPlayer } from "./benchTalk";
@@ -16,6 +18,7 @@ export function CharacterBench() {
     const player = createPlayer(import.meta.env.BASE_URL);
     return { bus, player, talk: new BenchTalk(bus, player) };
   }, []);
+  const show = useMemo(() => new Show(), []);
   const stage = useRef<Stage | null>(null);
   const [status, setStatus] = useState<Status>("off");
   const [readout, setReadout] = useState("loading");
@@ -27,7 +30,7 @@ export function CharacterBench() {
       const running = stage.current;
       setReadout(
         running
-          ? `${running.mood}${running.fps ? ` · ${Math.round(running.fps)} fps` : ""}`
+          ? `${running.trick ?? running.mood}${running.fps ? ` · ${Math.round(running.fps)} fps` : ""}`
           : reason.current || "loading",
       );
     }, 100);
@@ -62,6 +65,7 @@ export function CharacterBench() {
               source={talk.mouth}
               bus={bus}
               status={status}
+              show={show}
               onStage={(opened, why) => {
                 stage.current = opened;
                 reason.current = why ? `portrait: ${why}` : "";
@@ -71,7 +75,7 @@ export function CharacterBench() {
           </div>
           <div>
             <Mouth source={talk.mouth} />
-            <p className="hint">Portrait, as on the site today</p>
+            <p className="hint">Portrait, the fallback</p>
           </div>
         </div>
         <div className="transport">
@@ -91,9 +95,10 @@ export function CharacterBench() {
             Interrupt the reply
           </button>
         </div>
+        <TrickCards show={show} />
         <p className="hint">
           No microphone and no key: both voices are recordings. Start the reply, then interrupt
-          it mid-word.
+          it mid-word. A trick can be interrupted too: start one, then press “Visitor talks”.
         </p>
       </div>
     </section>

@@ -1,28 +1,37 @@
+import { BONES } from "./rig/skeleton";
+import { TAIL_NODES } from "./rig/tail";
+
 /**
- * The rig lives in the vertex shader: every moving part of the face is a field over the
- * resting head, so skin, fur and whiskers bend together and nothing can come apart at a
- * seam. No skeleton and no blend shapes to download.
+ * The face is a field in the vertex shader: every moving part of it bends the resting head,
+ * so skin, fur and whiskers move together and nothing can come apart at a seam. The head
+ * rides on the chest, and the body below follows the skeleton (`rig/skeleton.ts`).
  */
 
-/** Camera of the portrait this character replaces, so both sit in the frame alike. */
-export const CAMERA_Z = 9;
-export const EYE_LEVEL = -0.04;
+/** Camera of the portrait the coat's colours were taken from. */
+const CAMERA_Z = 9;
+const EYE_LEVEL = -0.04;
 export const EYE = [0.308, 0.388, 0.5] as const;
 export const EYE_RADIUS = 0.135;
 
 const n = (v: number) => v.toFixed(4);
 
-const RIG = /* glsl */ `
-uniform vec4 uTorso;   // sway, twist, lean, breath
-uniform vec2 uShoulder;
+const VIEW = /* glsl */ `
+uniform mat4 uView;
+uniform vec3 uEye;
+vec4 lens(vec3 p) { return uView * vec4(p, 1.0); }
+vec3 spin(vec4 q, vec3 v) { return v + 2.0 * cross(q.xyz, cross(q.xyz, v) + q.w * v); }
+`;
+
+const RIG = VIEW + /* glsl */ `
+uniform vec4 uChestTurn;
+uniform vec3 uChestShift;
 uniform mat3 uHead;
-uniform float uPush;
+uniform vec2 uPush;   // up, towards the viewer
 uniform vec4 uMouth;   // jaw, round, wide, upper lip
 uniform vec4 uSmile;   // left, right, press, sniff
 uniform vec4 uBrow;    // inner left, outer left, inner right, outer right
 uniform vec4 uEar;     // swivel left, fold left, swivel right, fold right
 uniform float uCheek;
-uniform float uAspect, uZoom, uLift;
 
 const vec3 NECK = vec3(0.0, -0.28, -0.12);
 const vec3 HINGE = vec3(0.0, 0.02, 0.14);
@@ -104,35 +113,15 @@ vec3 face(vec3 p) {
 }
 
 vec3 head(vec3 q, float share) {
-  vec3 turned = uHead * (q - NECK) + NECK + vec3(0.0, 0.0, uPush);
+  vec3 turned = uHead * (q - NECK) + NECK + vec3(0.0, uPush);
   return mix(q, turned, share);
 }
 
-vec3 torso(vec3 q) {
-  float chest = blob(q, vec3(0.0, -1.15, 0.25), 0.85);
-  q.z += chest * 0.050 * uTorso.w;
-  q.y += 0.020 * uTorso.w * smoothstep(-1.9, -0.9, q.y);
-  float reach = smoothstep(0.35, 0.95, abs(q.x)) * smoothstep(-0.05, -0.45, q.y);
-  q.y += reach * (q.x < 0.0 ? uShoulder.x : uShoulder.y);
-  // the feet are far below the frame, so the body leans about a point under it
-  float roll = -uTorso.x * 0.42, c = cos(roll), s = sin(roll);
-  q.y += 2.6; q.xy = vec2(c * q.x - s * q.y, s * q.x + c * q.y); q.y -= 2.6;
-  c = cos(uTorso.y); s = sin(uTorso.y);
-  q.xz = vec2(c * q.x + s * q.z, -s * q.x + c * q.z);
-  q.y += 2.6; c = cos(uTorso.z); s = sin(uTorso.z);
-  q.yz = vec2(c * q.y - s * q.z, s * q.y + c * q.z); q.y -= 2.6;
-  return q;
-}
+vec3 torso(vec3 q) { return spin(uChestTurn, q) + uChestShift; }
 
 float headShare(vec3 p) { return smoothstep(-0.78, -0.34, p.y); }
 vec3 pose(vec3 p) { return torso(head(face(p), headShare(p))); }
 
-vec4 lens(vec3 p) {
-  float depth = ${n(CAMERA_Z)} - p.z;
-  vec2 xy = vec2(p.x, p.y - ${n(EYE_LEVEL)}) * ${n((300 / 512) * CAMERA_Z)};
-  xy = xy * uZoom + vec2(0.0, uLift) * depth;
-  return vec4(xy.x / uAspect, xy.y, (depth - 9.0) / 4.0 * depth, depth);
-}
 vec2 portrait(vec3 p) {
   float k = ${n((CAMERA_Z * 300) / 1024)} / (${n(CAMERA_Z)} - p.z);
   return vec2(0.502 + p.x * k, 0.5 - (p.y - ${n(EYE_LEVEL)}) * k);
@@ -144,6 +133,12 @@ uniform sampler2D uFurMap;
 vec3 coat(vec3 p, vec2 at) {
   vec3 c = texture(uFurMap, at).rgb;
   c *= mix(0.50, 1.80, smoothstep(0.09, 0.42, dot(c, vec3(0.33))));
+  // the portrait knows nothing of the back of the head: brindled there, the ears dark with a pale rim
+  float ear = smoothstep(0.74, 0.86, p.y) * smoothstep(0.34, 0.46, abs(p.x));
+  float behind = mix(smoothstep(0.22, -0.42, p.z), smoothstep(-0.12, -0.17, p.z), ear);
+  vec3 nape = mix(vec3(0.115, 0.084, 0.066), vec3(0.060, 0.044, 0.036), smoothstep(0.35, -0.35, p.y));
+  nape = mix(nape, vec3(0.040, 0.030, 0.027), ear);
+  c = mix(c, nape, behind);
   // the throat is dark, whatever pale chin the portrait has in front of it
   float throat = smoothstep(-0.22, -0.38, p.y) * smoothstep(0.60, 0.44, p.z) * smoothstep(0.62, 0.48, abs(p.x));
   c = mix(c, vec3(0.017, 0.012, 0.011), throat * 0.94);
@@ -184,9 +179,30 @@ float noise(vec2 p) {
 }
 `;
 
+const SHADOW = /* glsl */ `
+uniform mat4 uSun;
+uniform highp sampler2DShadow uShade;
+/** Share of the key light that gets to a point: a soft edge out of a few taps. */
+float sunlit(vec3 p, float blur) {
+  vec3 at = (uSun * vec4(p, 1.0)).xyz * 0.5 + 0.5;
+  float sum = 0.0;
+  for (int i = 0; i < 8; i++) {
+    float a = float(i) * 2.399963, r = sqrt((float(i) + 0.5) / 8.0) * blur;
+    sum += texture(uShade, vec3(at.xy + r * vec2(cos(a), sin(a)), at.z - 0.004));
+  }
+  // Past the edge of the light's picture nothing is known, so nothing is dark.
+  float edge = max(abs(at.x - 0.5), abs(at.y - 0.5));
+  return at.z > 1.0 ? 1.0 : mix(sum / 8.0, 1.0, smoothstep(0.38, 0.48, edge));
+}
+float sunlitOnce(vec3 p) {
+  vec3 at = (uSun * vec4(p, 1.0)).xyz * 0.5 + 0.5;
+  return texture(uShade, vec3(at.xy, at.z - 0.004));
+}
+`;
+
 const HEADER = `#version 300 es\nprecision highp float;\nprecision highp int;\n`;
 const VERT = HEADER + RIG;
-const FRAG = HEADER + `out vec4 color;\n` + LIGHT;
+const FRAG = HEADER + `out vec4 color;\nuniform vec3 uEye;\n` + LIGHT + SHADOW;
 
 /** The skin under the fur, the nose, the tongue and the teeth. */
 export const SKIN_VERT = VERT + /* glsl */ `
@@ -207,7 +223,7 @@ void main() {
     q = HINGE + vec3(r.x, c * r.y - s * r.z, s * r.y + c * r.z);
     vNormal = vec3(m.x, c * m.y - s * m.z, s * m.y + c * m.z);
     q = torso(head(q, 1.0));
-    vNormal = uHead * vNormal;
+    vNormal = spin(uChestTurn, uHead * vNormal);
   } else {
     float e = 0.01;
     vec3 t = normalize(cross(m, abs(m.y) < 0.9 ? vec3(0, 1, 0) : vec3(1, 0, 0))), b = cross(m, t);
@@ -228,7 +244,7 @@ vec2 portrait(vec3 p) {
   return vec2(0.502 + p.x * k, 0.5 - (p.y - ${n(EYE_LEVEL)}) * k);
 }
 void main() {
-  vec3 nn = normalize(vNormal), v = normalize(vec3(0.0, ${n(EYE_LEVEL)}, ${n(CAMERA_Z)}) - vPos);
+  vec3 nn = normalize(vNormal), v = normalize(uEye - vPos);
   vec3 base; float gloss = 0.0, tight = 40.0, ao = vFur.y;
   if (uPart < 0.5) {
     base = coat(vRest, portrait(vRest));
@@ -249,6 +265,7 @@ void main() {
     base = vec3(0.68, 0.61, 0.50); gloss = 0.35; tight = 70.0; ao *= 0.35 + 0.35 * uOpen;
   }
   float wrap = max((dot(nn, KEY) + 0.25) / 1.25, 0.0);
+  wrap *= sunlit(vPos + nn * 0.03, 0.006);
   vec3 light = sky(nn) * ao + KEY_COLOR * 1.15 * wrap * ao;
   light += RIM_COLOR * 0.9 * (max(dot(nn, RIM_L), 0.0) + max(dot(nn, RIM_R), 0.0)) * step(uPart, 1.5);
   vec3 h = normalize(KEY + v);
@@ -266,8 +283,8 @@ layout(location = 3) in vec4 aFlow;
 layout(location = 4) in vec4 aRand;
 uniform float uRange, uWidth;
 uniform vec3 uDrag;
-${COAT}
-out vec3 vColor, vTangent, vNormal, vPos; out float vAlong, vAo, vRim;
+${COAT}${SHADOW}
+out vec3 vColor, vTangent, vNormal, vPos; out float vAlong, vAo, vRim, vSun, vCollar;
 void main() {
   float row = float(gl_VertexID >> 1), along = row / 4.0;
   float edge = gl_VertexID == 8 ? 0.0 : (gl_VertexID % 2 == 0 ? -1.0 : 1.0);
@@ -290,7 +307,7 @@ void main() {
   vec3 lag = uDrag * len * 5.0;
   vec3 q = root + (up * (along - 0.5 * bend) + out_ * bend * 0.62) * len + lag * bend;
   vec3 tangent = normalize(up * (1.0 - along) + out_ * 1.24 * along + lag / max(len, 0.01) * 2.0 * along);
-  vec3 v = normalize(vec3(0.0, ${n(EYE_LEVEL)}, ${n(CAMERA_Z)}) - q);
+  vec3 v = normalize(uEye - q);
   vec3 sideways = normalize(cross(tangent, v));
   float width = uWidth * (0.75 + 0.5 * aRand.w) * (1.0 - 0.85 * along * along) * mix(0.75, 1.15, fluff);
   q += sideways * edge * width;
@@ -307,6 +324,9 @@ void main() {
   // the cheeks stand between the lamps behind and the muzzle
   vRim = 1.0 - 0.88 * smoothstep(0.58, 0.34, abs(p.x)) * smoothstep(0.34, 0.06, p.y);
   vRim *= mix(0.55, 1.0, fluff);
+  vSun = sunlitOnce(root + vNormal * 0.10);
+  // the collar lights the throat
+  vCollar = smoothstep(-0.12, -0.66, p.y) * smoothstep(0.15, 0.62, abs(p.x)) * smoothstep(-0.45, -0.10, p.z);
   // skin stretched by a folded ear turns to the lamps behind, the hair lying on it does not
   float fold = max(p.x < 0.0 ? uEar.y : uEar.w, 0.0);
   vRim *= 1.0 - min(fold * 1.6, 0.92) * smoothstep(0.62, 0.80, p.y) * smoothstep(0.74, 0.56, abs(p.x)) * smoothstep(0.22, 0.36, abs(p.x));
@@ -314,15 +334,15 @@ void main() {
 }`;
 
 export const HAIR_FRAG = FRAG + /* glsl */ `
-in vec3 vColor, vTangent, vNormal, vPos; in float vAlong, vAo, vRim;
+in vec3 vColor, vTangent, vNormal, vPos; in float vAlong, vAo, vRim, vSun, vCollar;
 float strand(vec3 t, vec3 l, vec3 v, float power) {
   float th = dot(t, normalize(l + v));
   return pow(max(1.0 - th * th, 0.0), power);
 }
 void main() {
-  vec3 t = normalize(vTangent), nn = normalize(vNormal), v = normalize(vec3(0.0, ${n(EYE_LEVEL)}, ${n(CAMERA_Z)}) - vPos);
+  vec3 t = normalize(vTangent), nn = normalize(vNormal), v = normalize(uEye - vPos);
   float ao = mix(vAo * vAo, 1.0, 0.25 * vAlong);
-  float lit = max((dot(nn, KEY) + 0.35) / 1.35, 0.0);
+  float lit = max((dot(nn, KEY) + 0.35) / 1.35, 0.0) * vSun;
   float across = sqrt(max(1.0 - dot(t, KEY) * dot(t, KEY), 0.0));
   vec3 c = vColor * (sky(nn) * 0.95 * ao + KEY_COLOR * 1.30 * lit * mix(0.55, 1.0, across) * ao);
   c += KEY_COLOR * (0.010 + vColor * 0.62) * strand(normalize(t + nn * 0.12), KEY, v, 34.0) * lit * ao * vAlong;
@@ -330,9 +350,7 @@ void main() {
   float thin = pow(1.0 - max(dot(nn, v), 0.0), 3.4) * vAlong;
   float left = max(dot(nn, RIM_L) + 0.30, 0.0), right = max(dot(nn, RIM_R) + 0.30, 0.0);
   c += RIM_COLOR * (vColor * 2.2 + 0.20) * thin * (left * left + right * right) * 7.5 * vRim;
-  // the collar lights the throat
-  float near = smoothstep(-0.12, -0.66, vPos.y) * smoothstep(0.15, 0.62, abs(vPos.x));
-  c += GLOW * near * uGlow * (vColor * 1.6 + 0.012);
+  c += GLOW * vCollar * uGlow * (vColor * 1.6 + 0.012);
   color = vec4(develop(c), 1.0);
 }`;
 
@@ -356,7 +374,7 @@ uniform vec4 uLook;  // gaze x, gaze y, pupil, side
 uniform vec2 uLids;  // margins, as elevation angles
 void main() {
   vec3 d = normalize(vLocal);
-  vec3 v = normalize(vec3(0.0, ${n(EYE_LEVEL)}, ${n(CAMERA_Z)}) - vPos);
+  vec3 v = normalize(uEye - vPos);
   vec3 lv = normalize(transpose(uHeadF * uFrame) * v);
   float cx = cos(uLook.x), sx = sin(uLook.x), cy = cos(uLook.y), sy = sin(uLook.y);
   vec3 axis = vec3(sx * cy, sy, cx * cy);
@@ -419,7 +437,7 @@ void main() {
   float roll = max(aGrid.y - 1.0, 0.0);
   vec3 p = lid(vec2(aGrid.x, min(aGrid.y, 1.0)));
   p *= 1.0 - roll * 0.10;
-  vNormal = uHead * uFrame * normalize(normalize(p) + vec3(0.0, (uUpper > 0.5 ? -0.8 : 0.8) * roll, 0.0));
+  vNormal = spin(uChestTurn, uHead * uFrame * normalize(normalize(p) + vec3(0.0, (uUpper > 0.5 ? -0.8 : 0.8) * roll, 0.0)));
   vPos = torso(head(uCentre + uFrame * p, 1.0));
   vGrid = aGrid;
   gl_Position = lens(vPos);
@@ -429,7 +447,7 @@ void main() {
 export const LASH_VERT = VERT + COAT + LID + /* glsl */ `
 layout(location = 0) in vec4 aSeed;
 uniform float uWidth;
-out vec3 vColor, vTangent, vNormal, vPos; out float vAlong, vAo, vRim;
+out vec3 vColor, vTangent, vNormal, vPos; out float vAlong, vAo, vRim, vSun, vCollar;
 void main() {
   float along = float(gl_VertexID >> 1) / 4.0;
   float edge = gl_VertexID == 8 ? 0.0 : (gl_VertexID % 2 == 0 ? -1.0 : 1.0);
@@ -442,13 +460,13 @@ void main() {
   vec3 t = normalize(down * mix(1.0, 0.5, lash) + out_ * mix(0.30, 0.9, lash));
   vec3 q = p + (t * along - out_ * 0.25 * along * along) * len;
   vPos = torso(head(uCentre + uFrame * q, 1.0));
-  vTangent = uHead * uFrame * t;
+  vTangent = spin(uChestTurn, uHead * uFrame * t);
   // lit like the brow around it, not like the ball underneath
-  vNormal = uHead * uFrame * normalize(out_ + vec3(0.0, 0.1, 1.2));
-  vPos += normalize(cross(vTangent, vec3(0.0, 0.0, 1.0))) * edge * uWidth * (1.0 - 0.8 * along);
+  vNormal = spin(uChestTurn, uHead * uFrame * normalize(out_ + vec3(0.0, 0.1, 1.2)));
+  vPos += normalize(cross(vTangent, normalize(uEye - vPos))) * edge * uWidth * (1.0 - 0.8 * along);
   vec3 rest = uCentre + uFrame * p;
   vColor = coat(rest, portrait(rest)) * mix(0.42, 0.95, aSeed.z * aSeed.z) * mix(0.5, 1.15, along) * mix(1.0, 0.25, lash);
-  vAlong = along * 0.5; vAo = 0.85; vRim = 0.2;
+  vAlong = along * 0.5; vAo = 0.85; vRim = 0.2; vSun = 1.0; vCollar = 0.0;
   gl_Position = lens(vPos);
 }`;
 
@@ -457,7 +475,7 @@ in vec3 vPos, vNormal; in vec2 vGrid;
 uniform float uUpper;
 uniform vec3 uLidColor;
 void main() {
-  vec3 nn = normalize(vNormal), v = normalize(vec3(0.0, ${n(EYE_LEVEL)}, ${n(CAMERA_Z)}) - vPos);
+  vec3 nn = normalize(vNormal), v = normalize(uEye - vPos);
   float hair = noise(vec2(vGrid.x * 60.0 + vGrid.y * 5.0, vGrid.y * 7.0));
   vec3 base = uLidColor * (0.7 + 0.5 * hair);
   float edge = smoothstep(0.86, 0.97, vGrid.y);
@@ -480,8 +498,8 @@ void main() {
   vec3 root = torso(head(face(aRoot), 1.0));
   vec3 dir = mat3(1.0) * (torso(head(face(aRoot) + d * 0.05, 1.0)) - root) / 0.05;
   vec3 q = root + dir * aSpan.w * along;
-  q += vec3(0.0, -0.16, -0.10) * aSpan.w * along * along + uDrag * 1.1 * along * along;
-  vec3 v = vec3(0.0, 0.0, 1.0);
+  q += spin(uChestTurn, uHead * vec3(0.0, -0.16, -0.10)) * aSpan.w * along * along + uDrag * 1.1 * along * along;
+  vec3 v = normalize(uEye - q);
   q += normalize(cross(dir, v)) * edge * uWidth * (1.0 - 0.8 * along);
   vAlong = along;
   gl_Position = lens(q);
@@ -491,63 +509,226 @@ export const WHISKER_FRAG = FRAG + /* glsl */ `
 in float vAlong;
 void main() { color = vec4(develop(mix(vec3(0.30, 0.28, 0.27), vec3(0.62, 0.68, 0.74), vAlong)), 1.0) * mix(0.85, 0.25, vAlong); }`;
 
-export const SUIT_VERT = VERT + /* glsl */ `
+/** Follows two bones by blending their dual quaternions: a bent joint keeps its volume. */
+const SKIN = /* glsl */ `
+uniform vec4 uBones[${BONES * 2}];
+uniform float uMirror, uBreath, uRange;
+vec4 gTurn;
+vec3 follow(vec3 p, vec2 bones, float share) {
+  int a = int(bones.x) * 2, b = int(bones.y) * 2;
+  vec4 ra = uBones[a], da = uBones[a + 1], rb = uBones[b], db = uBones[b + 1];
+  float s = dot(ra, rb) < 0.0 ? -share : share;
+  vec4 r = ra * (1.0 - share) + rb * s, d = da * (1.0 - share) + db * s;
+  float l = 1.0 / length(r);
+  r *= l; d *= l;
+  gTurn = r;
+  return spin(r, p) + 2.0 * (r.w * d.xyz - d.w * r.xyz + cross(r.xyz, d.xyz));
+}
+/** Ribs widen with the lungs. */
+vec3 breathe(vec3 p) {
+  vec3 d = (p - vec3(0.0, -1.32, 0.10)) / vec3(0.70, 0.55, 0.60);
+  return p + vec3(0.10 * p.x, 0.012, 0.055) * exp(-dot(d, d)) * uBreath;
+}
+`;
+
+export const SUIT_VERT = HEADER + VIEW + SKIN + /* glsl */ `
 layout(location = 0) in vec3 aPos;
-layout(location = 1) in vec3 aNormal;
-layout(location = 2) in vec2 aUv;
-uniform float uRange;
-out vec2 vUv; out vec3 vNormal, vPos;
+layout(location = 1) in vec2 aBones;
+layout(location = 2) in vec4 aNormal;
+layout(location = 3) in vec2 aUv;
+out vec2 vUv; out vec3 vRest, vPos; out vec4 vTurn;
 void main() {
   vec3 p = aPos * uRange;
-  vUv = aUv; vNormal = aNormal;
-  vPos = torso(p);
+  p.x *= uMirror;
+  p = breathe(p);
+  vUv = aUv; vRest = aNormal.xyz;
+  vPos = follow(p, aBones, aNormal.w);
+  vTurn = gTurn;
   gl_Position = lens(vPos);
 }`;
 
 export const SUIT_FRAG = FRAG + /* glsl */ `
-in vec2 vUv; in vec3 vNormal, vPos;
-uniform sampler2D uSuitMap; uniform float uLamp;
+in vec2 vUv; in vec3 vRest, vPos; in vec4 vTurn;
+uniform sampler2D uSuitMap, uBumpMap, uGlossMap;
+uniform float uLamp, uMirror;
+vec3 spin(vec4 q, vec3 v) { return v + 2.0 * cross(q.xyz, cross(q.xyz, v) + q.w * v); }
+float gloss(vec3 nn, vec3 v, vec3 l, float rough) {
+  vec3 h = normalize(l + v);
+  float a = rough * rough, d = max(dot(nn, h), 0.0);
+  float k = d * d * (a * a - 1.0) + 1.0;
+  return a * a / (k * k * 3.1416) * max(dot(nn, l), 0.0) * 0.8;
+}
+/** The studio as a surface this rough mirrors it. */
+vec3 mirrored(vec3 r, float rough) {
+  float wide = 0.06 + 0.55 * rough;
+  vec3 c = sky(r) * mix(0.55, 0.75, rough);
+  c += KEY_COLOR * 2.2 / (1.0 + 5.0 * rough) * softbox(r, KEY, 0.86 - 0.3 * rough, wide);
+  c += RIM_COLOR * 4.2 / (1.0 + 3.0 * rough) * (softbox(r, RIM_L, 0.74 - 0.3 * rough, wide) + softbox(r, RIM_R, 0.74 - 0.3 * rough, wide));
+  return c;
+}
 void main() {
-  vec3 nn = normalize(vNormal), v = normalize(vec3(0.0, ${n(EYE_LEVEL)}, ${n(CAMERA_Z)}) - vPos);
-  if (uLamp > 0.5) { color = vec4(mix(vec3(0.30, 0.86, 0.97), vec3(0.92, 1.0, 1.0), clamp(uGlow * 0.55, 0.0, 1.0)) * min(0.55 + 0.45 * uGlow, 1.0), 1.0); return; }
-  // the light is baked; only what slides along the outline as the body turns is live
-  float edge = pow(1.0 - max(dot(nn, v), 0.0), 3.0) * smoothstep(0.95, 1.25, abs(vPos.x));
-  vec3 c = texture(uSuitMap, vUv).rgb * (1.0 + 0.5 * edge);
-  c += RIM_COLOR * edge * 0.9 * (max(dot(nn, RIM_L), 0.0) + max(dot(nn, RIM_R), 0.0));
-  c = clamp(c, 0.0, 1.0);
-  color = vec4(mix(c * 12.92, 1.055 * pow(c, vec3(1.0 / 2.4)) - 0.055, step(0.0031308, c)), 1.0);
+  if (uLamp > 0.5) {
+    vec3 hot = mix(vec3(0.30, 0.86, 0.97), vec3(0.92, 1.0, 1.0), clamp(uGlow * 0.55, 0.0, 1.0));
+    color = vec4(hot * min(0.55 + 0.45 * uGlow, 1.0), 1.0);
+    return;
+  }
+  vec3 rest = normalize(vRest) + (texture(uBumpMap, vUv).rgb * 2.0 - 1.0);
+  rest.x *= uMirror;
+  vec3 nn = spin(normalize(vTurn), normalize(rest)), v = normalize(uEye - vPos);
+  vec3 base = texture(uSuitMap, vUv).rgb, g = texture(uGlossMap, vUv).rgb;
+  float rough = g.r, metal = g.g, ao = g.b * g.b;
+  float sun = sunlit(vPos + nn * 0.02, 0.005);
+  float wrap = max((dot(nn, KEY) + 0.12) / 1.12, 0.0) * sun;
+  vec3 light = sky(nn) * 0.62 * ao + KEY_COLOR * 1.25 * wrap;
+  light += RIM_COLOR * 0.6 * (max(dot(nn, RIM_L), 0.0) + max(dot(nn, RIM_R), 0.0)) * ao;
+  vec3 c = base * base * 1.9 * (1.0 - metal * 0.75) * light + base * 0.22 * light;
+  float graze = pow(1.0 - max(dot(nn, v), 0.0), 5.0);
+  vec3 f = mix(vec3(0.022), base * 0.88, metal) + (1.0 - rough) * mix(0.10, 0.45, metal) * graze;
+  c += f * mirrored(reflect(-v, nn), rough) * ao * mix(0.45, 1.0, sun);
+  c += f * KEY_COLOR * 1.6 * gloss(nn, v, KEY, max(rough, 0.28)) * sun;
+  color = vec4(develop(c), 1.0);
 }`;
 
-export const GLOW_VERT = VERT + /* glsl */ `
-uniform vec3 uCentre; uniform vec3 uSpan; // half width, half height, angle
-out vec2 vAt;
+export const GLOW_VERT = HEADER + VIEW + SKIN + /* glsl */ `
+uniform vec3 uCentre, uAxis, uFacing; uniform vec2 uSpan; uniform float uBone;
+out vec2 vAt; out float vSeen;
 void main() {
   vec2 at = vec2(gl_VertexID & 1, gl_VertexID >> 1) * 2.0 - 1.0;
   vAt = at;
-  vec2 o = at * uSpan.xy;
-  float c = cos(uSpan.z), s = sin(uSpan.z);
-  gl_Position = lens(torso(uCentre + vec3(c * o.x - s * o.y, s * o.x + c * o.y, 0.0)));
+  vec3 flip = vec3(uMirror, 1.0, 1.0);
+  vec3 centre = follow(uCentre * flip, vec2(uBone), 0.0);
+  vec3 axis = spin(gTurn, uAxis * flip), out_ = spin(gTurn, uFacing * flip), v = normalize(uEye - centre);
+  vSeen = smoothstep(0.05, 0.55, dot(out_, v));
+  gl_Position = lens(centre + axis * at.x * uSpan.x + normalize(cross(out_, axis)) * at.y * uSpan.y);
 }`;
 
 export const GLOW_FRAG = FRAG + /* glsl */ `
-in vec2 vAt; uniform float uStrength;
+in vec2 vAt; in float vSeen; uniform float uStrength;
 void main() {
   float f = max(1.0 - dot(vAt, vAt), 0.0);
-  color = vec4(GLOW * f * f * f * uStrength * uGlow, 0.0);
+  color = vec4(GLOW * f * f * f * uStrength * uGlow * vSeen, 0.0);
 }`;
+
+/** The tail is a tube around a live chain: along 0…1 from the root, and an angle around it. */
+const TAIL = /* glsl */ `
+uniform vec3 uTail[${TAIL_NODES}], uTailSide[${TAIL_NODES}];
+float girth(float s) { return mix(0.105, 0.165, smoothstep(0.0, 0.35, s)) * sqrt(max(1.0 - pow(s, 7.0), 0.0)) * mix(1.0, 0.80, s); }
+void tube(float s, float angle, out vec3 centre, out vec3 along, out vec3 out_) {
+  float at = clamp(s, 0.0, 0.9999) * ${n(TAIL_NODES - 1)};
+  int i = int(at); float t = at - float(i);
+  vec3 a = uTail[max(i - 1, 0)], b = uTail[i], c = uTail[i + 1], d = uTail[min(i + 2, ${TAIL_NODES - 1})];
+  centre = 0.5 * (2.0 * b + (c - a) * t + (2.0 * a - 5.0 * b + 4.0 * c - d) * t * t + (3.0 * b - a - 3.0 * c + d) * t * t * t);
+  along = normalize((c - a) + 2.0 * (2.0 * a - 5.0 * b + 4.0 * c - d) * t + 3.0 * (3.0 * b - a - 3.0 * c + d) * t * t);
+  vec3 side = mix(uTailSide[i], uTailSide[i + 1], t);
+  side = normalize(side - along * dot(side, along));
+  out_ = cos(angle) * side + sin(angle) * cross(along, side);
+}
+vec3 rings(float s) {
+  float band = smoothstep(-0.25, 0.25, sin(s * 34.0 - 1.1));
+  vec3 c = mix(vec3(0.200, 0.158, 0.125), vec3(0.022, 0.017, 0.016), band);
+  c = mix(vec3(0.085, 0.064, 0.052), c, smoothstep(0.02, 0.12, s));
+  return mix(c, vec3(0.018, 0.014, 0.013), smoothstep(0.90, 0.95, s));
+}
+`;
+
+export const TAIL_VERT = HEADER + VIEW + TAIL + SHADOW + /* glsl */ `
+layout(location = 0) in vec2 aAt;
+out vec3 vPos, vNormal; out float vS;
+void main() {
+  vec3 centre, along, out_;
+  tube(aAt.x, aAt.y, centre, along, out_);
+  vPos = centre + out_ * girth(aAt.x); vNormal = out_; vS = aAt.x;
+  gl_Position = lens(vPos);
+}`;
+
+export const TAIL_FRAG = FRAG + TAIL + /* glsl */ `
+in vec3 vPos, vNormal; in float vS;
+void main() {
+  vec3 nn = normalize(vNormal);
+  color = vec4(develop(rings(vS) * 0.35 * (sky(nn) + KEY_COLOR * max(dot(nn, KEY), 0.0) * sunlit(vPos + nn * 0.05, 0.008))), 1.0);
+}`;
+
+export const TAIL_HAIR_VERT = HEADER + VIEW + TAIL + SHADOW + /* glsl */ `
+layout(location = 0) in vec2 aAt;
+layout(location = 1) in vec4 aRand;
+uniform float uWidth;
+out vec3 vColor, vTangent, vNormal, vPos; out float vAlong, vAo, vRim, vSun, vCollar;
+void main() {
+  float grow = float(gl_VertexID >> 1) / 4.0;
+  float edge = gl_VertexID == 8 ? 0.0 : (gl_VertexID % 2 == 0 ? -1.0 : 1.0);
+  vec3 centre, along, out_;
+  tube(aAt.x, aAt.y, centre, along, out_);
+  vec3 root = centre + out_ * girth(aAt.x), around = cross(along, out_);
+  float len = mix(0.07, 0.215, smoothstep(0.0, 0.25, aAt.x)) * (0.65 + 0.6 * aRand.x);
+  float tuft = sin(aAt.x * 90.0 + aAt.y * 5.0) * 0.5 + sin(aAt.y * 7.0 - aAt.x * 60.0) * 0.5;
+  vec3 comb = normalize(along + around * ((aRand.y - 0.5) * 0.6 + 0.25 * tuft));
+  vec3 rise = normalize(out_ * 0.95 + comb * 0.7), fall = normalize(out_ * mix(0.15, 0.45, aRand.z) + comb);
+  float bend = grow * grow;
+  vec3 q = root + (rise * (grow - 0.5 * bend) + fall * bend * 0.62) * len;
+  vTangent = normalize(rise * (1.0 - grow) + fall * 1.24 * grow);
+  vec3 v = normalize(uEye - q);
+  q += normalize(cross(vTangent, v)) * edge * uWidth * (0.8 + 0.5 * aRand.w) * (1.0 - 0.85 * bend);
+  vColor = rings(aAt.x + 0.035 * grow + 0.012 * (aRand.w - 0.5)) * mix(0.70, 1.40, aRand.w * aRand.w + 0.15 * tuft) * mix(0.40, 1.15, smoothstep(0.0, 0.7, grow));
+  vNormal = out_; vPos = q; vAlong = grow; vAo = 0.92; vRim = 0.75; vCollar = 0.0;
+  vSun = sunlitOnce(root + out_ * 0.12);
+  gl_Position = lens(q);
+}`;
+
+/** What the key light sees: only depth is kept, so the face stays at rest. */
+export const SHADE_SUIT_VERT = HEADER + VIEW + SKIN + /* glsl */ `
+layout(location = 0) in vec3 aPos;
+layout(location = 1) in vec2 aBones;
+layout(location = 2) in vec4 aNormal;
+void main() { gl_Position = lens(follow(aPos * uRange * vec3(uMirror, 1.0, 1.0), aBones, aNormal.w)); }`;
+export const SHADE_HEAD_VERT = VERT + /* glsl */ `
+layout(location = 0) in vec3 aPos;
+uniform float uRange;
+void main() { vec3 p = aPos * uRange; gl_Position = lens(torso(head(p, headShare(p)))); }`;
+export const SHADE_TAIL_VERT = HEADER + VIEW + TAIL + /* glsl */ `
+layout(location = 0) in vec2 aAt;
+void main() {
+  vec3 centre, along, out_;
+  tube(aAt.x, aAt.y, centre, along, out_);
+  gl_Position = lens(centre + out_ * (girth(aAt.x) + 0.09));
+}`;
+export const SHADE_FRAG = HEADER + `void main() {}`;
 
 export const BACKDROP_VERT = HEADER + /* glsl */ `
 out vec2 vAt;
 void main() {
   vAt = vec2(gl_VertexID & 1, gl_VertexID >> 1) * 4.0 - 1.0;
-  gl_Position = vec4(vAt, 0.9999, 1.0);
+  gl_Position = vec4(vAt, 0.99999, 1.0);
 }`;
+
+/** Balls that stand for the body where it darkens the floor. */
+export const BLOCKERS = 13;
 
 export const BACKDROP_FRAG = FRAG + /* glsl */ `
 in vec2 vAt;
+uniform mat3 uRay;   // screen to direction: right, up, forward, scaled to the frame
+uniform float uFloor, uCentreX;
+uniform vec4 uBlockers[${BLOCKERS}];
 const vec3 BACK = vec3(0.150, 0.175, 0.202), EDGE = vec3(0.045, 0.052, 0.062);
 void main() {
   float d = length((vAt - vec2(0.0, 0.10)) * vec2(0.92, 1.0));
   vec3 c = mix(BACK, EDGE, smoothstep(0.05, 1.25, d));
-  color = vec4(c + (hash(gl_FragCoord.xy) - 0.5) / 255.0 + uGlow * 0.0, 1.0);
+  vec3 ray = uRay * vec3(vAt, 1.0);
+  if (ray.y < -1e-4) {
+    vec3 p = uEye + ray * ((uFloor - uEye.y) / ray.y);
+    float away = length((p.xz - vec2(uCentreX, 0.0)) * vec2(1.0, 0.85));
+    vec3 ground = mix(vec3(0.215, 0.245, 0.275), vec3(0.055, 0.064, 0.076), smoothstep(0.2, 5.5, away));
+    ground *= 0.985 + 0.03 * noise(p.xz * 26.0);
+    float open = 1.0;
+    for (int i = 0; i < ${BLOCKERS}; i++) {
+      vec3 to = uBlockers[i].xyz - p;
+      float r = uBlockers[i].w, far = dot(to, to);
+      open *= 1.0 - 0.92 * clamp(to.y / sqrt(far), 0.0, 1.0) * min(r * r / far, 1.0);
+    }
+    float sun = sunlit(p, 0.022);
+    ground *= mix(0.12, 1.0, open) * mix(0.62, 1.0, sun);
+    // the floor runs up into the wall without a line
+    float beyond = dot(p.xz - vec2(uCentreX, 0.0), -normalize(uEye.xz - vec2(uCentreX, 0.0)));
+    c = mix(ground, c, smoothstep(1.0, 9.0, beyond));
+  }
+  color = vec4(c + (hash(gl_FragCoord.xy) - 0.5) / 255.0, 1.0);
 }`;

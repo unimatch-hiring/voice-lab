@@ -1,8 +1,10 @@
 import { createRoot } from "react-dom/client";
 import { App } from "./App";
 import { Admin } from "./Admin";
+import { BenchStage } from "./bench/BenchStage";
 import { LipSyncBench } from "./bench/LipSyncBench";
 import { pickRoute } from "./lib/route";
+import { StagePage } from "./stage/StagePage";
 
 // Set by the preview workflows. A convenience only: a pull request can rewrite this file,
 // so what keeps previews away from the admin session is that they are served elsewhere.
@@ -13,6 +15,8 @@ const pages = {
   admin: () => <Admin />,
   "admin-unavailable": () => <p>The admin page is not available in a preview.</p>,
   bench: () => <LipSyncBench />,
+  stage: () => <StagePage />,
+  "stage-bench": () => <BenchStage />,
 };
 
 createRoot(document.getElementById("root")!).render(pages[pickRoute(location.search, preview)]());

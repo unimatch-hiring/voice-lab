@@ -1,13 +1,21 @@
 import { useEffect, useRef, useState } from "react";
 import type { EventBus } from "../lib/events";
-import { MOUTH_SPRITES } from "../lib/mouthFrames";
 import { Mouth, type MouthSource } from "../scene/Mouth";
 import type { Status } from "./mood";
+import type { Outcome, Show } from "./show";
 import type { Stage } from "./stage";
 import "./character.css";
 
 /** Past this the visitor gets the portrait: a talking picture now beats a better one later. */
 export const LOAD_LIMIT_MS = 8000;
+
+/** The portrait's answer to any trick: a slow bow of the head, calm enough for reduced motion. */
+const NOD: Keyframe[] = [
+  { transform: "translateY(0)" },
+  { transform: "translateY(2.5%)", offset: 0.4 },
+  { transform: "translateY(0)" },
+];
+const NOD_MS = 1800;
 
 export type Look = "loading" | "live" | "portrait";
 
@@ -29,36 +37,51 @@ function canPerform(): boolean {
  * The portrait is not a loading state that lingers but a full replacement: reduced motion,
  * no WebGL, a failed or slow download, a lost context and a slow device all end in the same
  * `Mouth` the page has always had.
+ *
+ * Either way he performs for `show`: that is where a trick is asked for and watched.
  */
 export function Character({
   source,
   bus,
   status,
+  show,
   onStage,
+  wholeWindow = false,
+  covered,
 }: {
   source: MouthSource;
   bus: EventBus;
   status: Status;
-  /** For the bench: the running stage, or why there is none. */
+  show: Show;
+  /** The running stage, or why there is none. */
   onStage?: (stage: Stage | null, reason?: string) => void;
+  /** He has the window to himself: always seen whole, and drawn sharp at that size. */
+  wholeWindow?: boolean;
+  /** Pixels of the stage's bottom that the page's controls lie over. */
+  covered?: () => number;
 }) {
   const [look, setLook] = useState<Look>(() => (canPerform() ? "loading" : "portrait"));
   const canvas = useRef<HTMLCanvasElement>(null);
+  const portrait = useRef<HTMLDivElement>(null);
   // Refs, so that a render of the page never restarts the performance (see `Mouth`).
-  const inputs = useRef({ source, status, onStage });
-  inputs.current = { source, status, onStage };
+  const inputs = useRef({ source, status, onStage, covered });
+  inputs.current = { source, status, onStage, covered };
 
   useEffect(() => {
     if (!canPerform() || !canvas.current) return;
     const loading = new AbortController();
-    let stage: Stage | null = null;
+    let live: Stage | null = null;
+    let exit = () => {};
+    const clear = () => {
+      loading.abort();
+      clearTimeout(limit);
+      exit();
+      live?.dispose();
+    };
 
     const giveUp = (reason: string) => {
       if (loading.signal.aborted) return;
-      loading.abort();
-      clearTimeout(limit);
-      stage?.dispose();
-      stage = null;
+      clear();
       setLook("portrait");
       inputs.current.onStage?.(null, reason);
     };
@@ -72,7 +95,7 @@ export function Character({
       .then(({ openStage }) =>
         openStage(
           target,
-          { bus, source: () => inputs.current.source(), status: () => inputs.current.status },
+          { bus, source: () => inputs.current.source(), status: () => inputs.current.status, reports: show, wholeWindow, covered: () => inputs.current.covered?.() ?? 0 },
           loading.signal,
           giveUp,
         ),
@@ -80,27 +103,54 @@ export function Character({
       .then((opened) => {
         if (loading.signal.aborted) return opened.dispose();
         clearTimeout(limit);
-        stage = opened;
+        live = opened;
+        exit = show.enter(opened);
         setLook("live");
         inputs.current.onStage?.(opened);
       })
       .catch((e: unknown) => giveUp(e instanceof Error ? e.message : String(e)));
 
     return () => {
-      loading.abort();
-      clearTimeout(limit);
+      clear();
       motion.removeEventListener("change", onMotion);
-      stage?.dispose();
     };
-  }, [bus]);
+  }, [bus, show, wholeWindow]);
 
-  if (look === "portrait") return <Mouth source={source} />;
+  useEffect(() => {
+    if (look !== "portrait") return;
+    let stop = () => {};
+    return show.enter({
+      play(trick) {
+        stop();
+        const nod = portrait.current!.animate(NOD, { duration: NOD_MS, easing: "ease-in-out" });
+        const over = (outcome: Outcome) => {
+          stop = () => {};
+          show.ended(trick, outcome);
+        };
+        stop = () => {
+          nod.onfinish = null;
+          nod.cancel();
+          over("interrupted");
+        };
+        nod.onfinish = () => over("finished");
+        show.began(trick);
+      },
+      stop: () => stop(),
+    });
+  }, [look, show]);
+
+  if (look === "portrait") {
+    return (
+      <div className="character-portrait" ref={portrait}>
+        <Mouth source={source} />
+      </div>
+    );
+  }
 
   return (
     <figure className="mouth-frame">
       <figcaption>playback</figcaption>
-      <div className="mouth-stack character" data-look={look} role="img" aria-label="Response articulation">
-        <img src={`${import.meta.env.BASE_URL}${MOUTH_SPRITES.rest}`} alt="" draggable={false} />
+      <div className="character" data-look={look} role="img" aria-label="Response articulation">
         <canvas ref={canvas} />
       </div>
     </figure>

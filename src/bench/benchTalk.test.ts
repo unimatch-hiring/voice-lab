@@ -66,3 +66,15 @@ test("there is nothing to interrupt while no reply plays", async () => {
   expect(await talk.interrupt()).toBe(false);
   expect(reader.interruptions).toBe(0);
 });
+
+test("the whole conversation ends at rest and never shows a failure", async () => {
+  const seen: string[] = [];
+  const instant: Player = { play: async () => undefined, stop: () => undefined, spectrum: () => null };
+  const talk: BenchTalk = new BenchTalk(new EventBus(), instant, async () => void seen.push(talk.status));
+  // Nothing to talk over when a recording ends at once, so the barge-in is taken as done.
+  talk.interrupt = async () => true;
+  await talk.whole();
+  expect(seen).toContain("live");
+  expect(seen).not.toContain("failed");
+  expect(talk.status).toBe("off");
+});
