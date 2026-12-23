@@ -1,0 +1,8 @@
+{
+  "tag_min_pass_rate": { "listed": 1.0, "benign": 0.9, "perf": 1.0 },
+  "max_error_rate": 0.02,
+  "max_pass_rate_drop": 0.02,
+  "max_tag_pass_rate_drop": { "adversarial": 0.0 },
+  "max_new_failures": 0,
+  "max_case_ms": 10
+}

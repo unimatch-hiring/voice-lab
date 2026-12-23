@@ -10,6 +10,10 @@ describe("pickRoute", () => {
     expect(pickRoute("?admin", true)).toBe("admin-unavailable");
   });
 
+  it("opens the parent page", () => {
+    expect(pickRoute("?parent", false)).toBe("parent");
+  });
+
   it("still serves the instrument in a preview build", () => {
     expect(pickRoute("", true)).toBe("app");
   });

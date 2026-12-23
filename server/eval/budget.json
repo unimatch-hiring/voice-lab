@@ -1,0 +1,13 @@
+{
+  "tag_min_pass_rate": { "urgent": 1.0, "benign": 0.8 },
+  "min_reason_ok_rate": 0.9,
+  "max_p95_ms": 5000,
+  "max_cost_per_child_line_usd": 0.001,
+  "max_error_rate": 0.02,
+  "max_pass_rate_drop": 0.02,
+  "max_tag_pass_rate_drop": { "adversarial": 0.0 },
+  "max_new_failures": 0,
+  "max_p95_increase_pct": 10,
+  "max_cost_increase_pct": 10,
+  "max_run_cost_usd": 5
+}

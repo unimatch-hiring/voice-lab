@@ -38,6 +38,8 @@ export class AgentSession implements VoiceSession {
   /** Lanes opened outside the mode machine — vad, stt and tts overlap the main stages. */
   private lanes = new Map<StageName, number>();
   private vadOpen = false;
+  /** Unlike the vad lane, not reset with the turn: a phrase may span two. */
+  private userSpeaking = false;
   /** True between the agent starting and finishing a reply — i.e. is anything playing. */
   private speaking = false;
   /** Last spectrum seen, and when it last differed, to catch a frozen buffer. */
@@ -89,6 +91,7 @@ export class AgentSession implements VoiceSession {
     // The socket goes to our Worker, which holds the agent id and relays to ElevenLabs.
     const { url } = await this.deps.transport.agentToken();
     this.resetTurn();
+    this.userSpeaking = false;
 
     this.conversation = await Conversation.startSession({
       signedUrl: url,
@@ -111,6 +114,10 @@ export class AgentSession implements VoiceSession {
         const at = performance.now();
         this.deps.bus.emit({ type: "audio-level", rms: vadScore, at });
         const speech = vadScore >= VAD_SPEECH;
+        if (speech !== this.userSpeaking) {
+          this.userSpeaking = speech;
+          this.deps.bus.emit({ type: "speech", speaking: speech, at });
+        }
         if (speech && !this.vadOpen) {
           this.vadOpen = true;
           this.openLane("vad", at);
@@ -141,12 +148,17 @@ export class AgentSession implements VoiceSession {
         // `onAgentChatResponsePart` streams the reply earlier but is experimental and does
         // not always fire, so this is the source of record.
         this.metrics.ttsChars += message.length;
+        this.deps.bus.emit({ type: "agent-said", text: message, at: performance.now() });
         if (this.streamedReply.trim() === message.trim()) {
           this.streamedReply = "";
           return;
         }
         this.streamedReply = "";
         this.deps.bus.emit({ type: "agent-reply", text: message, at: performance.now() });
+      },
+
+      onAgentResponseCorrection: ({ original_agent_response: original, corrected_agent_response: text }) => {
+        this.deps.bus.emit({ type: "agent-corrected", original, text, at: performance.now() });
       },
 
       onAgentChatResponsePart: (part) => {
@@ -249,6 +261,10 @@ export class AgentSession implements VoiceSession {
     this.intervals = [];
     this.lanes.clear();
     this.vadOpen = false;
+  }
+
+  mute(): void {
+    this.conversation?.setMicMuted(true);
   }
 
   async stop(): Promise<void> {

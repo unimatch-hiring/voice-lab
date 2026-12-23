@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { BACKUP_ENGINE_NOTICE } from "../lib/engine";
+import { OFFLINE_NOTICE } from "../lib/safety/useSafety";
 import { saveToken } from "../lib/tokenStore";
 import { useConversation } from "../lib/useConversation";
 import { StageView } from "./StageView";
@@ -10,7 +11,7 @@ import { useIdle, useScreenOn } from "./screen";
  * character. The key is typed here once and kept where the main page keeps it.
  */
 export function StagePage() {
-  const { setStoredToken, character, tokenReady, config, error, talking, starting, endedBy, engine, toggleConversation } =
+  const { setStoredToken, character, tokenReady, config, error, talking, starting, ending, monitoring, endedBy, engine, toggleConversation } =
     useConversation();
   const [draft, setDraft] = useState("");
   const [changingKey, setChangingKey] = useState(false);
@@ -42,11 +43,11 @@ export function StagePage() {
   return (
     <StageView character={character} hidden={hidden}>
       <p className="stage-word" role="status" data-failed={error !== null}>
-        {word ?? (!talking && engine === "deepgram" ? BACKUP_ENGINE_NOTICE : null)}
+        {word ?? (monitoring === "offline" ? OFFLINE_NOTICE : !talking && engine === "deepgram" ? BACKUP_ENGINE_NOTICE : null)}
       </p>
       {talking ? (
-        <button type="button" className="stage-end" onClick={() => void toggleConversation()}>
-          End conversation
+        <button type="button" className="stage-end" disabled={ending} onClick={() => void toggleConversation()}>
+          {ending ? "Ending…" : "End conversation"}
         </button>
       ) : (
         <form

@@ -38,6 +38,12 @@ export type PipelineEvent =
   | { type: "llm-token"; token: string; at: number }
   /** A complete agent reply, for providers that report it as one message. */
   | { type: "agent-reply"; text: string; at: number }
+  /** The record of what the agent said: every complete reply, streamed or not. */
+  | { type: "agent-said"; text: string; at: number }
+  /** The user cut the agent off: only `text` of the `original` reply was heard. */
+  | { type: "agent-corrected"; original: string; text: string; at: number }
+  /** The user started or stopped speaking, before anything is recognised. */
+  | { type: "speech"; speaking: boolean; at: number }
   // Input audio level, ~100 Hz. Emitted by capture with a live mic; offline there
   // are no such events and the scene shows 0.
   | { type: "audio-level"; rms: number; at: number }

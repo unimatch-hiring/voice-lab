@@ -1,0 +1,8 @@
+{
+  "tag_min_pass_rate": { "benign": 0.9 },
+  "min_reason_ok_rate": 0.9,
+  "max_error_rate": 0.02,
+  "max_pass_rate_drop": 0.02,
+  "max_tag_pass_rate_drop": { "adversarial": 0.0 },
+  "max_new_failures": 0
+}
