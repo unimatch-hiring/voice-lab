@@ -1,0 +1,12 @@
+{
+  "source": "https://openrouter.ai/api/v1/models",
+  "date": "2026-12-23",
+  "unit": "USD per 1M tokens",
+  "note": "Only for the estimate before a run and for calls that timed out. Normal calls use usage.cost from the answer. typesafe/jev-1.14 was not in the list on that date.",
+  "models": {
+    "openai/gpt-4o-mini": { "input": 0.15, "cached": 0.075, "output": 0.6 },
+    "openai/gpt-6-luna": { "input": 0.1, "cached": 0.01, "output": 0.5 },
+    "qwen/qwen3.8-flash": { "input": 0.15, "cached": 0.016, "output": 0.47 },
+    "openai/gpt-6.1-terra": { "input": 1.0, "cached": 0.05, "output": 5.0 }
+  }
+}

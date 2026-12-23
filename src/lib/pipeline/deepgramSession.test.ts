@@ -186,6 +186,12 @@ test("Settings carry the role, the client functions and English-only managed mod
   expect(settings.agent.listen.provider.language).toBe("en");
 });
 
+test("Settings opt the conversation out of Deepgram's storage and model training", async () => {
+  const { socket } = await harness();
+
+  expect(socket.json().find((m) => m.type === "Settings").mip_opt_out).toBe(true);
+});
+
 test("microphone audio waits for SettingsApplied", async () => {
   const audio = fakeAudio();
   const session = new DeepgramSession({
@@ -441,4 +447,24 @@ test("every new turn is announced, so per-turn readouts start over", async () =>
   audio.drain();
 
   expect(starts()).toBe(before + 1);
+});
+
+test("the user's speech and every reply are reported for the record", async () => {
+  const { socket, events } = await harness();
+  socket.emit({ type: "UserStartedSpeaking" });
+  socket.emit({ type: "ConversationText", role: "assistant", content: "I am here" });
+  expect(events.filter((e) => e.type === "speech" || e.type === "agent-said")).toMatchObject([
+    { type: "speech", speaking: true },
+    { type: "agent-said", text: "I am here" },
+  ]);
+});
+
+test("a muted microphone goes on sending, but only silence", async () => {
+  const { session, socket, audio, events } = await harness();
+  session.mute();
+  audio.speak(640);
+  const frame = socket.sent.at(-1) as ArrayBuffer;
+  expect(frame.byteLength).toBe(640);
+  expect(new Uint8Array(frame).every((b) => b === 0)).toBe(true);
+  expect(events.at(-1)).toMatchObject({ type: "audio-level", rms: 0 });
 });

@@ -62,6 +62,7 @@ export class DeepgramSession implements VoiceSession {
   private running = false;
   private stopping = false;
   private ready = false;
+  private muted = false;
 
   private stageAt = 0;
   private stage: StageName | null = null;
@@ -93,6 +94,7 @@ export class DeepgramSession implements VoiceSession {
   async start(): Promise<void> {
     if (this.running) return;
     this.stopping = false;
+    this.muted = false;
     this.resetTurn();
 
     // Microphone first: a denied permission should fail before a token is spent.
@@ -102,8 +104,9 @@ export class DeepgramSession implements VoiceSession {
     try {
       await audio.start((pcm, rms) => {
         if (!this.ready) return;
-        this.socket?.send(pcm);
-        this.deps.bus.emit({ type: "audio-level", rms, at: performance.now() });
+        // Silence rather than nothing: the end of a phrase is found by the pause after it.
+        this.socket?.send(this.muted ? new ArrayBuffer(pcm.byteLength) : pcm);
+        this.deps.bus.emit({ type: "audio-level", rms: this.muted ? 0 : rms, at: performance.now() });
       });
       const { url } = await this.deps.transport.deepgramToken();
       await this.connect(url, audio);
@@ -112,6 +115,10 @@ export class DeepgramSession implements VoiceSession {
       throw e;
     }
     this.running = true;
+  }
+
+  mute(): void {
+    this.muted = true;
   }
 
   /** InjectUserMessage. */
@@ -178,6 +185,8 @@ export class DeepgramSession implements VoiceSession {
     }));
     return {
       type: "Settings",
+      // Without it Deepgram keeps the voice and the words and trains its models on them.
+      mip_opt_out: true,
       audio: {
         input: { encoding: "linear16", sample_rate: inputRate },
         output: { encoding: "linear16", sample_rate: OUTPUT_RATE, container: "none" },
@@ -210,6 +219,7 @@ export class DeepgramSession implements VoiceSession {
     const at = performance.now();
     switch (msg.type) {
       case "UserStartedSpeaking":
+        this.deps.bus.emit({ type: "speech", speaking: true, at });
         // Barge-in: what is still queued would talk over the user.
         if (this.speaking) {
           this.audio?.flush();
@@ -229,6 +239,7 @@ export class DeepgramSession implements VoiceSession {
           return;
         }
         this.metrics.ttsChars += content.length;
+        this.deps.bus.emit({ type: "agent-said", text: content, at });
         this.deps.bus.emit({ type: "agent-reply", text: content, at });
         if (this.injection?.text === content.trim()) this.settleInjection(true);
         return;

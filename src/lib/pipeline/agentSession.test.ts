@@ -9,6 +9,7 @@ import { TurnModel } from "../../scene/turnModel";
 const handlers: Record<string, (arg?: unknown) => void> = {};
 /** What the session asked the SDK for, so the handshake itself can be asserted on. */
 let startOptions: Record<string, unknown> = {};
+const muteCalls: boolean[] = [];
 
 vi.mock("@elevenlabs/client", () => ({
   Conversation: {
@@ -19,6 +20,7 @@ vi.mock("@elevenlabs/client", () => ({
       }
       return {
         endSession: async () => {},
+        setMicMuted: (muted: boolean) => muteCalls.push(muted),
         getOutputVolume: () => 0,
         getOutputByteFrequencyData: () => new Uint8Array(1024),
       };
@@ -147,4 +149,31 @@ test("end to end is the turn's wall-clock time, not the sum of overlapping stage
   at(2000, () => handlers.onModeChange?.({ mode: "listening" } as never));
 
   expect(turns[0].totalMs).toBe(2000);
+});
+
+test("every complete reply is recorded once, streamed or not, and so is its correction", async () => {
+  const { events } = await harness();
+  handlers.onAgentChatResponsePart?.({ text: "I am here" } as never);
+  handlers.onMessage?.({ message: "I am here", source: "ai" } as never);
+  handlers.onMessage?.({ message: "Tell me", source: "ai" } as never);
+  handlers.onAgentResponseCorrection?.({ original_agent_response: "Tell me", corrected_agent_response: "Tell" } as never);
+
+  expect(events.filter((e) => e.type === "agent-said").map((e) => (e as { text: string }).text)).toEqual(["I am here", "Tell me"]);
+  expect(events.find((e) => e.type === "agent-corrected")).toMatchObject({ original: "Tell me", text: "Tell" });
+});
+
+test("the end of speech is reported even when the turn changed in the middle of it", async () => {
+  const { events } = await harness();
+  handlers.onModeChange?.({ mode: "speaking" } as never);
+  handlers.onVadScore?.({ vadScore: 0.9 } as never);
+  handlers.onModeChange?.({ mode: "listening" } as never);
+  handlers.onVadScore?.({ vadScore: 0.1 } as never);
+  expect(events.filter((e) => e.type === "speech").map((e) => (e as { speaking: boolean }).speaking)).toEqual([true, false]);
+});
+
+test("mute closes the microphone and leaves the conversation open", async () => {
+  const { session } = await harness();
+  session.mute();
+  expect(muteCalls).toEqual([true]);
+  expect(session.isRunning).toBe(true);
 });

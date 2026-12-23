@@ -7,7 +7,11 @@
     "dev": "vite",
     "build": "tsc -b && vite build",
     "preview": "vite preview",
-    "test": "vitest run"
+    "test": "vitest run",
+    "dev:safety": "node scripts/dev-safety.mjs",
+    "server": "node --env-file-if-exists=server/.env server/index.js",
+    "eval": "node --env-file-if-exists=server/.env server/eval/run_eval.js",
+    "eval:phrases": "node server/eval/phrases/run_eval.js"
   },
   "dependencies": {
     "@elevenlabs/client": "^1.17.0",

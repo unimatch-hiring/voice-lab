@@ -4,6 +4,7 @@ import { loadConfig } from "./config";
 import { EventBus } from "./events";
 import { createSession } from "./pipeline/createSession";
 import type { Engine, SessionDeps, VoiceSession } from "./pipeline/session";
+import { useSafety } from "./safety/useSafety";
 import { Recorder, fixtureFilename, toFixtureJson } from "./recorder";
 import { loadToken } from "./tokenStore";
 import { createTransport, WorkerError } from "./transport";
@@ -64,6 +65,7 @@ export function useConversation() {
     };
   }, []);
   const bus = useMemo(() => new EventBus(), []);
+  const { monitoring, watch } = useSafety(bus);
   const [error, setError] = useState<string | null>(null);
   // The waterfall scrolls a 6s window, so a finished turn vanishes from it within
   // seconds. Keeping the metrics means the result of the run stays on screen —
@@ -72,7 +74,10 @@ export function useConversation() {
   const [talking, setTalking] = useState(false);
   /** A start is in flight: each one opens a paid session, so a second press must not. */
   const [starting, setStarting] = useState(false);
-  const startingRef = useRef(false);
+  /** Starting or ending; either way a press now must wait. */
+  const busyRef = useRef(false);
+  /** The microphone is closed and the last words are on their way. */
+  const [ending, setEnding] = useState(false);
   /** Bumped on teardown, so a start that resolves afterwards knows its session was abandoned. */
   const generationRef = useRef(0);
   const mountedRef = useRef(true);
@@ -127,6 +132,7 @@ export function useConversation() {
         recorder.addTurn(turn);
       },
       onEnded: (reason, message) => {
+        watch.end();
         setTalking(false);
         // The agent can hang up on its own, in which case the transport button is never
         // pressed — without this the recording of that conversation is simply lost.
@@ -140,7 +146,7 @@ export function useConversation() {
         setEndedBy(reason);
       },
     };
-  }, [bus, transport, recorder]);
+  }, [bus, transport, recorder, watch]);
 
   // Stable across renders on purpose. The mouth's animation loop depends on this
   // callback, and handing it a fresh arrow every render used to tear the loop down
@@ -166,17 +172,28 @@ export function useConversation() {
   saveRecordingRef.current = recording ? saveRecording : null;
 
   const toggleConversation = async () => {
-    if (startingRef.current) return;
+    if (busyRef.current) return;
     setError(null);
     const running = sessionRef.current;
     if (running?.isRunning) {
-      await running.stop();
+      busyRef.current = true;
+      setEnding(true);
+      try {
+        await watch.lastWords(running);
+        // It ended by itself meanwhile: `onEnded` has saved the recording and said why.
+        if (!running.isRunning) return;
+        await running.stop();
+      } finally {
+        busyRef.current = false;
+        setEnding(false);
+      }
+      watch.end();
       setTalking(false);
       setEndedBy("user");
       if (recording) saveRecording();
       return;
     }
-    startingRef.current = true;
+    busyRef.current = true;
     setStarting(true);
     try {
       setEndedBy(null);
@@ -190,6 +207,7 @@ export function useConversation() {
       setEngine(current);
       engineRef.current = current;
       const generation = generationRef.current;
+      watch.begin();
       const session = createSession(current, sessionDeps);
       sessionRef.current = session;
       await session.start();
@@ -203,7 +221,7 @@ export function useConversation() {
       setError(startFailureMessage(e, engineRef.current));
       setTalking(false);
     } finally {
-      startingRef.current = false;
+      busyRef.current = false;
       setStarting(false);
     }
   };
@@ -230,6 +248,9 @@ export function useConversation() {
     metrics,
     talking,
     starting,
+    ending,
+    /** Whether the parent's alerts work for this conversation. */
+    monitoring,
     endedBy,
     recording,
     savedAs,

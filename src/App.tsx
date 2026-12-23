@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
 import { BACKUP_ENGINE_NOTICE } from "./lib/engine";
+import { OFFLINE_NOTICE } from "./lib/safety/useSafety";
 import { saveToken } from "./lib/tokenStore";
 import { useConversation } from "./lib/useConversation";
 import { Waterfall } from "./scene/Waterfall";
@@ -22,6 +23,8 @@ export function App() {
     metrics,
     talking,
     starting,
+    ending,
+    monitoring,
     endedBy,
     recording,
     savedAs,
@@ -80,14 +83,20 @@ export function App() {
             </p>
           )}
 
+          {monitoring === "offline" && (
+            <p className="engine-notice" role="status">
+              {OFFLINE_NOTICE}
+            </p>
+          )}
+
           <div className="transport">
             <button
               className="talk"
               data-talking={talking}
               onClick={toggleConversation}
-              disabled={config.offline || starting}
+              disabled={config.offline || starting || ending}
             >
-              {talking ? "End conversation" : "Start conversation"}
+              {ending ? "Ending…" : talking ? "End conversation" : "Start conversation"}
             </button>
             <span className="hint">
               {config.offline

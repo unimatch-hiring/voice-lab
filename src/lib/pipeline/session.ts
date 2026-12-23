@@ -23,5 +23,7 @@ export interface VoiceSession {
   /** The spectrum of the audio playing right now, or null when nothing is. */
   mouthSpectrum(): Uint8Array | null;
   start(): Promise<void>;
+  /** Sends silence from now on, so that words already spoken can still be recognised. */
+  mute(): void;
   stop(): Promise<void>;
 }
