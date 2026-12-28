@@ -5,6 +5,7 @@ import {
   describeActivity,
   elevenLabsUsd,
   formatIssued,
+  formatMinutes,
   formatRemaining,
   formatUsd,
   meter,
@@ -397,6 +398,7 @@ export function Admin() {
                     <th scope="col">Left</th>
                     <th scope="col">Last activity</th>
                     <th scope="col">LLM</th>
+                    <th scope="col">Voice time</th>
                     <th scope="col">Deepgram</th>
                     <th scope="col">ElevenLabs</th>
                     <th scope="col">Engine</th>
@@ -443,6 +445,7 @@ function KeyRow({
 }) {
   const activity = describeActivity(k, now);
   const elevenLabs = elevenLabsUsd(k);
+  const talked = formatMinutes(k.voiceMinutes);
   return (
     <tr>
       <td className="adm-who-c">
@@ -479,6 +482,9 @@ function KeyRow({
         ) : (
           <MeterCell m={meter(k.spentUsd, k.budgetUsd)} />
         )}
+      </td>
+      <td data-l="Voice time">
+        {k.voiceUnavailable ? <NoCounter /> : talked ? <span className="adm-num">{talked}</span> : <Dash />}
       </td>
       <td data-l="Deepgram">
         {k.voiceUnavailable ? (

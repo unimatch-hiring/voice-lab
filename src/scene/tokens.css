@@ -772,14 +772,21 @@ body {
   border-color: var(--rack-dim);
 }
 
-/* The backup engine changes what the agent can do (English only), so the notice is
-   sized to be seen from across the room, not read as a footnote. */
+/* A note, not a failure: the red of --fail stays for things that went wrong. */
 .engine-notice {
+  display: flex;
+  align-items: center;
+  gap: 10px;
   margin: 0 0 var(--gap);
-  padding: 14px 18px;
-  font: 700 20px/1.3 var(--sans);
-  color: var(--ink);
-  background: var(--field);
-  border: 2px solid var(--fail);
-  border-radius: var(--radius);
+  font: 400 15px/1.4 var(--sans);
+  color: var(--rack-dim);
+}
+
+.engine-notice::before {
+  content: "";
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--scope-trace);
 }
