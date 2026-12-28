@@ -5,6 +5,7 @@ import {
   describeActivity,
   elevenLabsUsd,
   formatIssued,
+  formatMinutes,
   formatRemaining,
   meter,
   runningOut,
@@ -169,6 +170,17 @@ describe("spending against a ceiling", () => {
 
   it("does not draw the bar past full", () => {
     expect(meter(7, 5)?.share).toBe(1);
+  });
+});
+
+describe("talk time of a key", () => {
+  it("shows tenths of a minute, and nothing before the first conversation", () => {
+    expect([formatMinutes(1.2), formatMinutes(12), formatMinutes(0), formatMinutes(undefined)]).toEqual([
+      "1.2 min",
+      "12.0 min",
+      null,
+      null,
+    ]);
   });
 });
 

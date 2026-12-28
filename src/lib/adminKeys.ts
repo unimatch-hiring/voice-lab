@@ -222,6 +222,8 @@ export function formatIssued(k: InterviewKey): string {
 }
 
 export const formatUsd = (usd: number) => `$${usd.toFixed(2)}`;
+/** Talk time of a key, both engines; nothing to show before the first conversation. */
+export const formatMinutes = (minutes: number | undefined) => (minutes ? `${minutes.toFixed(1)} min` : null);
 const wholeOrCents = (usd: number) => `$${Number.isInteger(usd) ? usd : usd.toFixed(2)}`;
 
 export type MeterLevel = "ok" | "warn" | "bad";

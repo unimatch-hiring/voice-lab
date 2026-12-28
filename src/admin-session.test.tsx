@@ -97,7 +97,7 @@ describe("the key list", () => {
     await screen.findByText(LISTED.hint);
 
     expect(screen.getAllByRole("columnheader").map((th) => th.textContent)).toEqual([
-      "Candidate", "Key", "Left", "Last activity", "LLM", "Deepgram", "ElevenLabs", "Engine", "Actions",
+      "Candidate", "Key", "Left", "Last activity", "LLM", "Voice time", "Deepgram", "ElevenLabs", "Engine", "Actions",
     ]);
   });
 
@@ -395,5 +395,24 @@ describe("the key list", () => {
     fireEvent.click(await screen.findByRole("button", { name: /issue key/i }));
 
     expect(await screen.findByText(FULL_KEY)).toBeTruthy();
+  });
+});
+
+describe("the talk time in the key list", () => {
+  const cellOf = async () =>
+    (await screen.findByText("Ivan Testov")).closest("tr")!.querySelector('td[data-l="Voice time"]')!.textContent;
+
+  it("stands next to the voice dollars", async () => {
+    worker(() => Response.json({ keys: [{ ...LISTED, voiceMinutes: 1.2, voiceUsd: 0.09, deepgramUsd: 0.09 }] }));
+    render(<Admin />);
+
+    expect(await cellOf()).toBe("1.2 min");
+  });
+
+  it("is not a zero when the meter could not be read", async () => {
+    worker(() => Response.json({ keys: [{ ...LISTED, voiceUnavailable: true }] }));
+    render(<Admin />);
+
+    expect(await cellOf()).toContain("no counter");
   });
 });
