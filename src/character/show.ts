@@ -3,16 +3,12 @@ import { TRICK_NAMES, type TrickName } from "./tricks";
 /** A trick by name, or `any`: he chooses, and not the last one again. */
 export type Request = TrickName | "any";
 
-export type Outcome = "finished" | "interrupted";
-
 export interface ShowState {
   /** There is somebody on the stage to ask. */
   ready: boolean;
   /** Asked for and not begun yet: he is still getting to his place. */
   next: TrickName | null;
   playing: TrickName | null;
-  /** How the one before ended. */
-  last: { trick: TrickName; outcome: Outcome } | null;
 }
 
 /** Whoever does the tricks: the 3D character, or the portrait in his absence. */
@@ -24,7 +20,7 @@ export interface Artist {
 /** What the artist reports back. */
 export interface Reports {
   began(trick: TrickName): void;
-  ended(trick: TrickName, outcome: Outcome): void;
+  ended(trick: TrickName): void;
   /** Asked for, and will not begin. */
   dropped(): void;
 }
@@ -34,7 +30,7 @@ export interface Reports {
  * anybody can at the moment, is settled behind it.
  */
 export class Show implements Reports {
-  private state: ShowState = { ready: false, next: null, playing: null, last: null };
+  private state: ShowState = { ready: false, next: null, playing: null };
   private artist: Artist | null = null;
   private latest: TrickName | null = null;
   private readonly watchers = new Set<() => void>();
@@ -55,9 +51,7 @@ export class Show implements Reports {
     return () => {
       if (this.artist !== artist) return;
       this.artist = null;
-      const { playing } = this.state;
-      if (playing) this.ended(playing, "interrupted");
-      this.set({ ready: false, next: null });
+      this.set({ ready: false, next: null, playing: null });
     };
   }
 
@@ -80,9 +74,9 @@ export class Show implements Reports {
     this.set({ playing: trick, next: null });
   }
 
-  ended(trick: TrickName, outcome: Outcome): void {
+  ended(trick: TrickName): void {
     if (this.state.playing !== trick) return;
-    this.set({ playing: null, last: { trick, outcome } });
+    this.set({ playing: null });
   }
 
   dropped(): void {

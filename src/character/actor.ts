@@ -117,7 +117,7 @@ export class Actor {
     return { pose, body: this.skeleton, tail: this.tail, shot: this.frame(senses.mood, dt) };
   }
 
-  /** The visitor speaking up ends a trick; if they were speaking when it began, they may finish. */
+  /** The visitor speaking up ends a trick, but a card pressed while they speak still works. */
   private mind({ mood }: Senses, dt: number): void {
     if (mood === "troubled") this.stop();
     const hearing = mood === "hearing";
@@ -137,10 +137,9 @@ export class Actor {
       now.t += dt;
       const [from, to] = now.trick.committed ?? [Infinity, Infinity];
       const steady = now.t < from || now.t >= to;
-      const finished = now.t >= now.trick.seconds;
-      if (finished || (now.leaving && steady)) {
+      if (now.t >= now.trick.seconds || (now.leaving && steady)) {
         this.leave();
-        this.reports?.ended(now.name, finished ? "finished" : "interrupted");
+        this.reports?.ended(now.name);
       }
     }
     if (!this.playing && this.next && this.feet.atHome) this.begin(this.next);

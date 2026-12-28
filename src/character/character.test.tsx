@@ -161,7 +161,7 @@ test("a card starts its trick, shows that it is on, and pressed again ends it", 
   expect(card("Dance").getAttribute("aria-pressed")).toBe("false");
   fireEvent.click(card("Backflip"));
   expect(running.stop).toHaveBeenCalledTimes(1);
-  act(() => tricks.ended("backflip", "interrupted"));
+  act(() => tricks.ended("backflip"));
   expect(card("Backflip").getAttribute("aria-pressed")).toBe("false");
 });
 
@@ -186,7 +186,7 @@ test("with reduced motion a trick is a calm nod of the portrait, and nothing is 
   expect(animate.mock.contexts[0]).toBe(container.querySelector(".character-portrait"));
   expect(tricks.read().playing).toBe("backflip");
   act(() => nod.onfinish?.());
-  expect(tricks.read()).toMatchObject({ playing: null, last: { trick: "backflip", outcome: "finished" } });
+  expect(tricks.read().playing).toBeNull();
   expect(opening).not.toHaveBeenCalled();
   Reflect.deleteProperty(Element.prototype, "animate");
 });
